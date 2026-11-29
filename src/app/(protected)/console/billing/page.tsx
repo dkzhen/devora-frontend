@@ -7,7 +7,7 @@ import { toPng } from "html-to-image";
 import QRCode from "qrcode";
 import {
   AlertTriangle, ArrowUpRight, Check, ChevronLeft, ChevronRight, Clock, Coins, Copy, CreditCard, Download, ExternalLink,
-  Infinity as InfinityIcon, Info, Loader2, Package, ReceiptText, QrCode as QrIcon, RefreshCw, Share2, ShieldCheck, X,
+  Infinity as InfinityIcon, Info, Loader2, Package, ReceiptText, QrCode as QrIcon, RefreshCw, ScanLine, Share2, ShieldCheck, X,
 } from "lucide-react";
 import { formatCounter } from "@/lib/format-counter";
 import { formatTokens } from "@/lib/tokens";
@@ -19,6 +19,8 @@ import { ProviderMark } from "@/components/provider-mark";
 import { ModelNodeMap } from "@/components/model-node-map";
 import { Modal } from "@/components/modal";
 import { PaymentExpiryNotice } from "@/components/payment-expiry-notice";
+import { PlanMark, planLook } from "@/components/plan-mark";
+import { PaymentQr, renderBrandedQrCard } from "@/components/payment-qr";
 
 /**
  * A live subscription, as /api/v1/users/me reports it. Shape mirrors the backend's mapping.
@@ -91,18 +93,48 @@ type PricingPlan = {
 const formatIdr = (n: number): string => "IDR " + n.toLocaleString("id-ID");
 const PLAN_POLL_MS = 4_000;
 
-function QrCanvas({ value, size = 232 }: { value: string; size?: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    QRCode.toCanvas(canvas, value, {
-      width: size, margin: 1, errorCorrectionLevel: "M",
-      color: { dark: "#111111", light: "#ffffff" },
-    }).catch(() => {});
-  }, [value, size]);
-  return <canvas ref={ref} width={size} height={size} aria-label="QRIS payment code" role="img" />;
+/**
+ * Copy text, including on origins where the async clipboard API does not exist.
+ *
+ * `navigator.clipboard` is only defined in a secure context — `https://` or `localhost`. The
+ * console is routinely opened over the LAN at `http://192.168.x.x:3000`, where it is `undefined`
+ * and `writeText` throws, so every copy button reported a failure that was really a protocol
+ * rule. The legacy `execCommand("copy")` path still works there, so try the modern call first
+ * and fall back to a hidden textarea.
+ */
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* permission denied or document unfocused — the textarea below can still succeed */
+    }
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    const selection = document.getSelection();
+    const previousRange = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    area.select();
+    area.setSelectionRange(0, area.value.length);
+    const copied = document.execCommand("copy");
+    document.body.removeChild(area);
+    if (previousRange && selection) {
+      selection.removeAllRanges();
+      selection.addRange(previousRange);
+    }
+    return copied;
+  } catch {
+    return false;
+  }
 }
+
 
 function useTimeLeft(expiresAt: string | null): number | null {
   const [left, setLeft] = useState<number | null>(null);
@@ -185,6 +217,10 @@ type TopupRow = {
   totalIdr: number;
   paymentMethod: string;
   qrString: string | null;
+  /** Gateway-hosted PNG of the same code; present for gateways that render it (Midtrans). */
+  qrImageUrl?: string | null;
+  /** Set when the gateway took the money after Devora had already closed this order. */
+  lateSettlementAt?: string | null;
   expiresAt: string | null;
   isSandbox: boolean;
   gateway: string | null;
@@ -554,6 +590,8 @@ export default function BillingPage() {
   const [qrOrder, setQrOrder] = useState<{
     orderId: string;
     qrString: string | null;
+    /** Gateway-hosted PNG of the same code — how a sandbox QR is actually scanned. */
+    qrImageUrl?: string | null;
     totalIdr: number;
     amountIdr: number;
     feeIdr: number;
@@ -563,6 +601,10 @@ export default function BillingPage() {
   const [qrStatus, setQrStatus] = useState<"pending" | "completed" | "canceled">("pending");
   const [qrError, setQrError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [qrCopyState, setQrCopyState] = useState<"idle" | "busy" | "done">("idle");
+  const [qrDownloadState, setQrDownloadState] = useState<"idle" | "busy" | "done">("idle");
+  /** Download renders a separate branded canvas; the on-screen QR stays bare and scanner-friendly. */
+  const qrDownloadCanvasRef = useRef<HTMLCanvasElement>(null);
   const [purchasing, setPurchasing] = useState<string | null>(null); // planId being purchased
   const [planError, setPlanError] = useState("");
   const [paymentReady, setPaymentReady] = useState<boolean | null>(null);
@@ -639,15 +681,56 @@ export default function BillingPage() {
   const sandboxRefused = qrError.includes("sandbox mode");
   const qrDead = (qrStatus === "pending" && qrPastDeadline) || sandboxRefused;
 
+  /** Copy the gateway-hosted image URL as text. This is deliberately distinct from copying the
+   * QR payload string: pasting the image URL previews the actual code, regardless of browser
+   * support for image clipboard writes. */
+  const copyQrImageUrl = async () => {
+    if (!qrOrder?.qrImageUrl || qrCopyState !== "idle") return;
+    setQrCopyState("busy");
+    const copied = await copyTextToClipboard(qrOrder.qrImageUrl);
+    if (!copied) {
+      setQrCopyState("idle");
+      setQrError("Could not copy the image URL. Open the QR image and copy it from there.");
+      return;
+    }
+    setQrCopyState("done");
+    window.setTimeout(() => setQrCopyState("idle"), 2200);
+  };
+
+  /** Download the same Devora-branded QR card in sandbox and production. The gateway image URL
+   * is a separate Copy image URL action; downloads always include our custom frame. */
+  const downloadQrImage = async () => {
+    if (!qrOrder || qrDownloadState !== "idle") return;
+    setQrDownloadState("busy");
+    try {
+      if (!qrOrder.qrString) throw new Error("QR payload is not available.");
+      const dataUrl = await renderBrandedQrCard({
+        value: qrOrder.qrString,
+        method: "QRIS",
+        amount: formatRupiah(qrOrder.totalIdr),
+        orderId: qrOrder.orderId,
+      });
+      const link = document.createElement("a");
+      link.download = `devora-qris-${qrOrder.orderId}.png`;
+      link.href = dataUrl;
+      link.click();
+      setQrDownloadState("done");
+      window.setTimeout(() => setQrDownloadState("idle"), 2200);
+    } catch {
+      setQrDownloadState("idle");
+      setQrError("Could not download the QR image. Please try again.");
+    }
+  };
+
   const copyQrString = async () => {
     if (!qrOrder?.qrString) return;
-    try {
-      await navigator.clipboard.writeText(qrOrder.qrString);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
+    const copied = await copyTextToClipboard(qrOrder.qrString);
+    if (!copied) {
       setQrError("Clipboard is blocked on this connection — select the text and copy it manually.");
+      return;
     }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
   useEffect(() => {
@@ -681,6 +764,7 @@ export default function BillingPage() {
           totalIdr: number;
           paymentMethod: string;
           qrString: string | null;
+          qrImageUrl?: string | null;
           vaNumber: string | null;
           expiresAt: string | null;
           isSandbox: boolean;
@@ -694,6 +778,7 @@ export default function BillingPage() {
         setQrOrder(prev => prev ? {
           ...prev,
           qrString: t.qrString ?? prev.qrString,
+          qrImageUrl: t.qrImageUrl ?? prev.qrImageUrl,
           totalIdr: t.totalIdr,
           amountIdr: t.amountIdr,
           feeIdr: t.feeIdr,
@@ -899,6 +984,8 @@ export default function BillingPage() {
       const data = await res.json() as {
         status: string;
         qrString?: string | null;
+        qrImageUrl?: string | null;
+        isSandbox?: boolean;
         orderId?: string;
         topupOrderId?: string;
         expiresAt?: string | null;
@@ -930,11 +1017,14 @@ export default function BillingPage() {
         setQrOrder({
           orderId: data.topupOrderId ?? data.orderId ?? "",
           qrString: data.qrString,
+          qrImageUrl: data.qrImageUrl ?? null,
           totalIdr: data.totalIdr ?? 0,
           amountIdr: 0,
           feeIdr: 0,
           expiresAt: data.expiresAt ?? null,
-          isSandbox: false,
+          // The gateway decides this, not the caller: it was hardcoded false, so a sandbox order
+          // rendered as if it were live and the "opens the image" affordance never appeared.
+          isSandbox: data.isSandbox ?? false,
         });
         setQrStatus("pending");
         setQrError("");
@@ -987,6 +1077,8 @@ export default function BillingPage() {
         method?: string;
         orderId?: string;
         qrString?: string | null;
+        qrImageUrl?: string | null;
+        isSandbox?: boolean;
         totalIdr?: number;
         expiresAt?: string | null;
       };
@@ -994,11 +1086,12 @@ export default function BillingPage() {
         setQrOrder({
           orderId: data.orderId,
           qrString: data.qrString ?? null,
+          qrImageUrl: data.qrImageUrl ?? null,
           totalIdr: data.totalIdr ?? 0,
           amountIdr: 0,
           feeIdr: 0,
           expiresAt: data.expiresAt ?? null,
-          isSandbox: false,
+          isSandbox: data.isSandbox ?? false,
         });
         setQrStatus("pending");
         setQrError("");
@@ -1097,31 +1190,42 @@ export default function BillingPage() {
     <div className="page-heading"><div><div className="eyebrow small-eyebrow"><CreditCard size={14}/> MAIN / BILLING</div><h1>Billing</h1><p>Your plan, the allowances it grants, and what is left of them.</p></div></div>
 
     {/* ---------- current plan ---------- */}
-    <section className="console-section">
-      <div className="billing-plan-top">
-        <div>
-          <span className="section-tag">CURRENT PLAN</span>
-          <h2>{activeTier}</h2>
-          <p>{hasSubs
-            ? `On ${subs.length} active ${subs.length === 1 ? "package" : "packages"}, plus pay-as-you-go credits.`
-            : "Pay-as-you-go. Every model is billed from your credits; a package would add a free allowance on top."}</p>
+    {(() => {
+      const look = planLook(activeTier);
+      return <section className="console-section bplan-hero">
+        <div className="bplan-head">
+          <div className="bplan-id">
+            <span className={`bplan-tile bplan-tile-${look.key.toLowerCase()}`}>
+              <PlanMark plan={activeTier} size={22}/>
+            </span>
+            <div className="bplan-copy">
+              <span className="section-tag">CURRENT PLAN</span>
+              <h2>{activeTier}</h2>
+              <p>{hasSubs
+                ? `On ${subs.length} active ${subs.length === 1 ? "package" : "packages"}, plus pay-as-you-go credits.`
+                : "Pay-as-you-go. Every model is billed from your credits; a package would add a free allowance on top."}</p>
+            </div>
+          </div>
         </div>
-      </div>
-      <div className="plan-details">
-        <div>
-          <small>CREDITS</small>
-          <strong>{formatCredits(credits)} <span>pay-as-you-go</span></strong>
+        <div className="bplan-stats">
+          <div className="bplan-stat">
+            <span className="bplan-stat-label"><Coins size={13}/> CREDITS</span>
+            <strong>{formatCredits(credits)}</strong>
+            <small>pay-as-you-go balance</small>
+          </div>
+          <div className="bplan-stat">
+            <span className="bplan-stat-label"><Package size={13}/> ACTIVE PACKAGES</span>
+            <strong>{subs.length}</strong>
+            <small>{hasSubs ? "see below" : "none yet"}</small>
+          </div>
+          <div className="bplan-stat">
+            <span className="bplan-stat-label"><Clock size={13}/> {nextExpiry === null ? "RENEWAL DATE" : "NEXT EXPIRY"}</span>
+            <strong>{nextExpiry === null ? "—" : stamp(nextExpiry)}</strong>
+            <small>{nextExpiry === null ? "no active subscription" : daysLeft(nextExpiry)}</small>
+          </div>
         </div>
-        <div>
-          <small>ACTIVE PACKAGES</small>
-          <strong>{subs.length} <span>{hasSubs ? "see below" : "none yet"}</span></strong>
-        </div>
-        <div>
-          <small>{nextExpiry === null ? "RENEWAL DATE" : "NEXT EXPIRY"}</small>
-          <strong>{nextExpiry === null ? "—" : stamp(nextExpiry)} <span>{nextExpiry === null ? "no active subscription" : daysLeft(nextExpiry)}</span></strong>
-        </div>
-      </div>
-    </section>
+      </section>;
+    })()}
 
     {/* ---------- free tokens ---------- */}
     <section className="console-section">
@@ -1482,9 +1586,21 @@ export default function BillingPage() {
                               type="button"
                               style={{ cursor: "pointer", border: "none", background: "transparent", color: "#7a2320", fontWeight: 700, fontSize: "11px", letterSpacing: "0.5px" }}
                               title="View cancel reason"
-                              onClick={() => setCancelReason({ orderId: t.orderId, reason: t.expired ? "The QR code expired before payment was received." : "The order was canceled." })}
+                              onClick={() => setCancelReason({
+                                orderId: t.orderId,
+                                reason: t.lateSettlementAt
+                                  ? "This order was closed, then paid at the gateway. Nothing was credited automatically — support will credit or refund it."
+                                  : t.expired
+                                    ? "The QR code expired before payment was received. The code itself stays valid at the gateway, so a late payment is still honoured manually."
+                                    : "The order was canceled in Devora. The QR stays valid at the gateway, so a late payment is still honoured manually.",
+                              })}
                             >{TOPUP_STATUS[t.status].label}</button>
-                          : <span style={{ fontWeight: 700, fontSize: "11px", letterSpacing: "0.5px", color: t.status === "completed" ? "#12b3a4" : "#b8860b" }}>{TOPUP_STATUS[t.status].label}</span>}
+                          : <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <span style={{ fontWeight: 700, fontSize: "11px", letterSpacing: "0.5px", color: t.status === "completed" ? "#12b3a4" : "#b8860b" }}>{TOPUP_STATUS[t.status].label}</span>
+                              {/* Paid at the gateway after Devora had already closed this order: the
+                                  money is real, nothing was credited, and support acts on it. */}
+                              {t.lateSettlementAt && <span className="billing-badge billing-badge-warn" style={{ fontSize: 9 }} title={`Paid at the gateway ${formatWhen(t.lateSettlementAt)} after this order was closed`}>PAID LATE</span>}
+                            </span>}
                       </td>
                       <td>{formatWhen(t.createdAt)}</td>
                       <td>
@@ -1500,7 +1616,7 @@ export default function BillingPage() {
                                 expiresAt: t.expiresAt ?? null,
                               });
                             } else {
-                              setQrOrder({ orderId: t.orderId, qrString: t.qrString ?? null, totalIdr: t.totalIdr, amountIdr: t.amountIdr, feeIdr: t.feeIdr, expiresAt: t.expiresAt ?? null, isSandbox: t.isSandbox });
+                              setQrOrder({ orderId: t.orderId, qrString: t.qrString ?? null, qrImageUrl: t.qrImageUrl ?? null, totalIdr: t.totalIdr, amountIdr: t.amountIdr, feeIdr: t.feeIdr, expiresAt: t.expiresAt ?? null, isSandbox: t.isSandbox });
                               setQrStatus("pending");
                               setQrError("");
                               setCopied(false);
@@ -1546,19 +1662,30 @@ export default function BillingPage() {
     >
       {qrError && <p className="voucher-message voucher-error" role="alert"><X size={14}/>{qrError}</p>}
       {(qrStatus === "pending" || qrStatus === "canceled") && qrOrder && <div className="topup-pay">
-        {qrDead
-          ? <div className="topup-qr topup-qr-dead" aria-hidden>
-              <span className="topup-qr-void"><QrIcon size={30}/><small>CODE EXPIRED</small></span>
-            </div>
-          : qrStatus === "canceled"
-          ? <div className="topup-qr topup-qr-dead" aria-hidden>
-              <span className="topup-qr-void"><QrIcon size={30}/><small>ORDER CANCELED</small></span>
-            </div>
-          : <div className="topup-qr">
-              {qrOrder.qrString
-                ? <QrCanvas value={qrOrder.qrString}/>
-                : <div className="table-empty"><QrIcon size={22}/><strong>No QR returned</strong></div>}
-            </div>}
+        <div className="qr-checkout">
+          <canvas ref={qrDownloadCanvasRef} className="qr-export-canvas" width={1020} height={1314} aria-hidden="true" />
+          {qrDead
+            ? <div className="topup-qr topup-qr-dead" aria-hidden>
+                <span className="topup-qr-void"><QrIcon size={30}/><small>CODE EXPIRED</small></span>
+              </div>
+            : qrStatus === "canceled"
+            ? <div className="topup-qr topup-qr-dead" aria-hidden>
+                <span className="topup-qr-void"><QrIcon size={30}/><small>ORDER CANCELED</small></span>
+              </div>
+            : qrOrder.qrString
+            ? <div className="topup-qr topup-qr-plain"><PaymentQr value={qrOrder.qrString} size={300}/></div>
+            : <div className="topup-qr topup-qr-plain"><div className="table-empty"><QrIcon size={22}/><strong>No QR returned</strong></div></div>}
+          {!qrDead && qrStatus === "pending" && (qrOrder.qrString || qrOrder.qrImageUrl) && <div className="qr-image-actions">
+            {qrOrder.qrImageUrl && <button type="button" className="qr-image-action" title="Copy QR image URL" aria-label="Copy QR image URL"
+              onClick={() => void copyQrImageUrl()} disabled={qrCopyState === "busy"}>
+              {qrCopyState === "busy" ? <Loader2 size={16} className="row-spinner"/> : qrCopyState === "done" ? <Check size={16}/> : <Copy size={16}/>}
+            </button>}
+            {(qrOrder.qrString || qrOrder.qrImageUrl) && <button type="button" className="qr-image-action qr-image-action-primary" title="Download QR image" aria-label="Download QR image"
+              onClick={() => void downloadQrImage()} disabled={qrDownloadState === "busy"}>
+              {qrDownloadState === "busy" ? <Loader2 size={16} className="row-spinner"/> : qrDownloadState === "done" ? <Check size={16}/> : <Download size={16}/>}
+            </button>}
+          </div>}
+        </div>
         <div className="topup-facts">
           <div className="topup-fact">
             <small>YOU PAY</small>

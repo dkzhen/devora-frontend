@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth, useUser } from "@clerk/nextjs";
-import { BarChart3, Bell, Coins, CreditCard, Flame, Headset, Layers, Menu, Package, ReceiptText, Settings, Sparkles, Tag, UserCircle, Users, Wallet, Waypoints, X } from "lucide-react";
+import { BarChart3, Bell, Coins, CreditCard, Flame, Headset, Infinity as InfinityGlyph, Layers, Menu, Package, ReceiptText, Settings, Sparkles, Tag, UserCircle, Users, Wallet, Waypoints, X } from "lucide-react";
+import { PlanMark, planLook } from "@/components/plan-mark";
 import { Brand } from "@/components/brand";
 import { formatCredits } from "@/lib/credits";
 import { ConsoleSignOutButton } from "@/components/console-sign-out";
@@ -34,19 +35,38 @@ const adminNav = { group: "ADMIN", items: [
  * needed); plan and credits come from the Devora database via /api/v1/users/me,
  * which is the authority for both.
  */
+/**
+ * One glyph per plan — the mapping and the mark itself live in `plan-mark.tsx`, so the sidebar
+ * and the billing page cannot drift apart.
+ */
 function AccountCard({ name, initials, plan, credits, subs, freeTokensUsed }: { name: string; initials: string; plan: string; credits: string; subs: SubscriptionInfo[]; freeTokensUsed?: number }) {
-  const privileged = plan === "SUPERUSER";
+  const { paid, privileged } = planLook(plan);
   const showFree = plan !== "SUPERUSER" && plan !== "SUBSCRIPTION";
   const FREE_LIMIT = 20_000_000;
   const freeUsed = freeTokensUsed ?? 0;
   const freePct = showFree ? Math.min(100, Math.round((freeUsed / FREE_LIMIT) * 100)) : 0;
-  return <div className="account-card">
-    <div className="account-identity"><span className="account-avatar">{initials}</span><div className="account-names"><strong>{name}</strong><small>{privileged ? <span className="plan-badge plan-privileged">{plan}</span> : plan}</small></div></div>
-    <div className="account-credits"><span className="account-credits-label"><Coins size={14}/> Credits</span><strong>{formatCredits(credits)}</strong></div>
-    {showFree && <div className="account-free-tokens">
-      <span className="account-free-tokens-label"><Sparkles size={12}/> Free tokens</span>
-      <span className="account-free-tokens-value">{tokens(freeUsed)} / 20M</span>
-      {freePct > 0 && <div className="account-sub-bar"><i style={{ width: `${freePct}%` }} /></div>}
+  return <div className="acct-card">
+    <div className="acct-head">
+      <span className={`acct-avatar ${privileged ? "acct-avatar-ink" : ""}`}>{initials}</span>
+      <div className="acct-id">
+        <strong className="acct-name">{name}</strong>
+        <span className={`acct-plan ${privileged ? "acct-plan-privileged" : paid ? "acct-plan-paid" : ""}`}>{plan}</span>
+      </div>
+      {/* The plan glyph belongs to the account, not to the label: inside the chip it made the
+          chip grow and read as decoration. Trailing it keeps the chip a plain word and gives
+          the eye one mark to catch. */}
+      <PlanMark plan={plan} size={14} className="acct-mark"/>
+    </div>
+    <div className="acct-balance">
+      <span className="acct-balance-label"><Coins size={13}/> Credits</span>
+      <strong className="acct-balance-value">{formatCredits(credits)}</strong>
+    </div>
+    {showFree && <div className="acct-free">
+      <div className="acct-free-row">
+        <span className="acct-free-label"><Sparkles size={11}/> Free tokens</span>
+        <span className="acct-free-value">{tokens(freeUsed)} / 20M</span>
+      </div>
+      <div className="acct-track"><i style={{ width: `${freePct}%` }} /></div>
     </div>}
     <SubscriptionBadge subs={subs}/>
   </div>;
@@ -103,34 +123,51 @@ function daysLeft(iso: string | null): string {
  */
 function SubscriptionBadge({ subs }: { subs: SubscriptionInfo[] }) {
   if (subs.length === 0) return null;
-  const MAX_SHOW = 2;
+  // One package only. A second one pushed the card past 250px in a 242px sidebar, and the
+  // sidebar is not where anyone compares packages — billing is. Everything past the first is
+  // counted, not listed.
+  const MAX_SHOW = 1;
   const shown = subs.slice(0, MAX_SHOW);
   const overflow = subs.length - MAX_SHOW;
-  return <div className="account-subs">
+  return <div className="acct-subs">
     {shown.map(s => {
-      const granted = s.category === "unlimited" ? s.fairUseCap : s.tokenCap;
+      const unlimited = s.category === "unlimited";
+      // Fair use is a throttling threshold, not a quota. Printing "0 / 100M" made it read as a
+      // hard limit, so an unlimited package shows the used figure against an infinity mark and
+      // no cap number at all — the state chip above already says when throttling starts.
+      const cap = unlimited ? null : (s.tokenCap ? Number(s.tokenCap) : null);
+      const fairUse = unlimited && s.fairUseCap ? Number(s.fairUseCap) : null;
       const used = Number(s.tokensUsed);
-      const cap = granted ? Number(granted) : null;
-      const pct = cap && cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : null;
-      const throttled = s.category === "unlimited" && cap !== null && used >= cap;
-      return <div key={s.id} className="account-sub">
-        <div className="account-sub-top">
-          <span className="account-sub-name"><Sparkles size={12}/> {s.name}</span>
-          <span className={throttled ? "account-sub-state account-sub-state-warn" : "account-sub-state"}>
-            {s.category === "unlimited"
+      const throttled = unlimited && fairUse !== null && used >= fairUse;
+      const pct = !unlimited && cap && cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : null;
+      return <div key={s.id} className={`acct-sub ${throttled ? "acct-sub-warn" : ""}`}>
+        <div className="acct-sub-head">
+          <span className="acct-sub-name">{s.name}</span>
+          <span className="acct-sub-state">
+            {unlimited
               ? (throttled ? `throttled ${s.throttledRpm ?? ""} rpm` : "unlimited")
               : "hard cap"}
           </span>
         </div>
-        <div className="account-sub-meta">
-          <span>{cap === null ? `${tokens(used)} used` : `${tokens(used)} / ${tokens(cap)}`}</span>
-          <span>·</span>
+        <div className="acct-sub-meta">
+          {unlimited
+            ? <span className="acct-sub-usage">
+                <span>{tokens(used)}</span>
+                <span className="acct-slash">/</span>
+                <InfinityGlyph size={12} strokeWidth={2.4} aria-label="no limit"/>
+              </span>
+            : <span>{cap === null ? `${tokens(used)} used` : `${tokens(used)} / ${tokens(cap)}`}</span>}
+          <span className="acct-dot"/>
           <span>{daysLeft(s.expiresAt)}</span>
         </div>
-        {pct !== null && <div className="account-sub-bar"><i style={{ width: `${pct}%` }} /></div>}
+        {/* A bar only where a bar means something: progress toward a hard cap, or the moment
+            fair use tips into throttling. Drawing one against fair-use would reintroduce the
+            cap the infinity mark just removed. */}
+        {pct !== null && <div className="acct-track"><i style={{ width: `${pct}%` }} /></div>}
+        {throttled && <div className="acct-track acct-track-warn"><i style={{ width: "100%" }} /></div>}
       </div>;
     })}
-    {overflow > 0 && <Link href="/console/billing" className="account-sub-more">+{overflow} more →</Link>}
+    {overflow > 0 && <Link href="/console/billing" className="acct-more">+{overflow} more →</Link>}
   </div>;
 }
 

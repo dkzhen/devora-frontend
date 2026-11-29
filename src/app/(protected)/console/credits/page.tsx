@@ -47,7 +47,7 @@ type Status = "loading" | "ready" | "error";
  * answers "what did I pay for". An order that was created and never paid leaves no ledger entry
  * at all, so a history built from the ledger alone would silently hide abandoned checkouts.
  */
-type TopupRow = {
+export type TopupRow = {
   orderId: string;
   status: "pending" | "completed" | "canceled";
   credits: string;
@@ -89,7 +89,7 @@ const TOPUP_STATUS: Record<TopupRow["status"], { label: string; tone: string }> 
  * Always shows the first and last page so both ends stay one click away, and collapses the
  * rest to a gap marker.
  */
-export function pageWindow(current: number, total: number): (number | "gap")[] {
+function pageWindow(current: number, total: number): (number | "gap")[] {
   if (total <= 5) return Array.from({ length: total }, (_, i) => i + 1);
   const out: (number | "gap")[] = [1];
   const from = Math.max(2, Math.min(current - 1, total - 3));

@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import QRCode from "qrcode";
 import {
-  AlertTriangle, Check, Clock, Coins, Copy, Loader2, RefreshCw, QrCode, X,
+  AlertTriangle, Check, Clock, Coins, Copy, Download, Loader2, RefreshCw, QrCode, X,
 } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { PaymentExpiryNotice } from "@/components/payment-expiry-notice";
+import { PaymentQr, renderBrandedQrCard } from "@/components/payment-qr";
 import { formatCredits, formatRupiah } from "@/lib/credits";
 
 /**
@@ -28,6 +28,7 @@ type Topup = {
   feeIdr: number;
   totalIdr: number;
   qrString: string | null;
+  qrImageUrl?: string | null;
   cryptoInvoiceId?: string | null;
   gateway?: string | null;
   expiresAt: string | null;
@@ -64,29 +65,6 @@ const SUPERUSER_PRESETS = [1_000, ...PRESETS];
 /** The gateway rate-limits status reads to one per 4 seconds, so polling faster only 429s. */
 const POLL_MS = 4_000;
 
-/**
- * Render a QR string to a canvas.
- *
- * The QR is generated in the browser rather than by a third-party image service: the payload is
- * a payment string, and sending it to someone else's server to have a picture drawn would hand
- * them every order.
- */
-function QrCanvas({ value, size = 232 }: { value: string; size?: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    QRCode.toCanvas(canvas, value, {
-      width: size,
-      margin: 1,
-      errorCorrectionLevel: "M",
-      color: { dark: "#111111", light: "#ffffff" },
-    }).catch(() => { /* the raw string is shown below the code as the fallback */ });
-  }, [value, size]);
-
-  return <canvas ref={ref} width={size} height={size} aria-label="QRIS payment code" role="img" />;
-}
 
 /**
  * Milliseconds until `expiresAt`, ticking once a second.
@@ -146,6 +124,7 @@ export function CryptoPayOptions({ invoiceId, onSelect, onCopyError, onAmountUsd
   const [options, setOptions] = useState<CryptoOption[] | null>(null);
   const [selected, setSelected] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -198,8 +177,45 @@ export function CryptoPayOptions({ invoiceId, onSelect, onCopyError, onAmountUsd
 
   const onSelectCoin = (i: number) => { setSelected(i); onSelect(options[i]!); };
 
+  const downloadQr = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const dataUrl = await renderBrandedQrCard({
+        value: coin.address,
+        method: coin.symbol,
+        amount: `${coin.amount} ${coin.symbol}`,
+        orderId: invoiceId,
+        note: coin.name,
+      });
+      const link = document.createElement("a");
+      link.download = `devora-${coin.symbol.toLowerCase()}-${invoiceId}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch {
+      onCopyError?.("Could not download the crypto QR image. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <>
+      {/* QR first: the wallet code is what the payer scans, so it leads the block on every page
+          that offers crypto. Billing and the credits dialog render this same component, which is
+          what keeps the two checkouts identical instead of drifting apart. */}
+      <div className="crypto-qr-block">
+        <div className="topup-qr">
+          <PaymentQr value={coin.address} size={280} />
+        </div>
+        <div className="qr-image-actions">
+          <button type="button" className="qr-image-action qr-image-action-primary" onClick={() => void downloadQr()} disabled={downloading} title="Download QR image" aria-label="Download QR image">
+            {downloading ? <Loader2 size={16} className="row-spinner"/> : <Download size={16}/>}
+          </button>
+        </div>
+        <small className="crypto-qr-caption">Scan with a wallet that supports {coin.symbol}</small>
+      </div>
+
       {/* Payment address card */}
       <div style={{ border: "1px solid rgba(23,20,13,.15)", borderRadius: 8, padding: "12px 14px", marginBottom: 12, background: "var(--paper)" }}>
         <span className="admin-subfield-label" style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
@@ -275,6 +291,7 @@ export function TopupDialog({
   const [usdToCredits, setUsdToCredits] = useState<number | null>(null);
   const [usdRateUpdatedAt, setUsdRateUpdatedAt] = useState<string | null>(null);
   const [selectedCrypto, setSelectedCrypto] = useState<CryptoOption | null>(null);
+
 
   /**
    * Derived from the order's own status, not from a flag set inside the poll.
@@ -446,11 +463,13 @@ export function TopupDialog({
         qrString?: string | null;
         orderId?: string;
         topupOrderId?: string;
+        qrImageUrl?: string | null;
         amountIdr?: number;
         feeIdr?: number;
         totalIdr?: number;
         expiresAt?: string | null;
         method?: string;
+        isSandbox?: boolean;
       };
       // Instant payment (e.g. credits method that settles immediately).
       if (data.status === "completed") {
@@ -463,7 +482,7 @@ export function TopupDialog({
           totalIdr: data.totalIdr ?? 0,
           qrString: null,
           expiresAt: null,
-          isSandbox: false,
+          isSandbox: data.isSandbox ?? false,
         });
         onSettled();
         return;
@@ -480,9 +499,10 @@ export function TopupDialog({
           feeIdr: data.feeIdr ?? 0,
           totalIdr: data.totalIdr ?? 0,
           qrString: isCrypto ? null : data.qrString,
+          qrImageUrl: data.qrImageUrl ?? null,
           cryptoInvoiceId: isCrypto ? data.qrString : null,
           expiresAt: data.expiresAt ?? null,
-          isSandbox: false,
+          isSandbox: data.isSandbox ?? false,
         });
         return;
       }
@@ -627,6 +647,7 @@ export function TopupDialog({
     setAmountCopied(true);
     window.setTimeout(() => setAmountCopied(false), 2000);
   };
+
 
   const fee = topup?.feeIdr ?? 0;
   const buyerPaysFee = topup !== null && topup.totalIdr > topup.amountIdr;
@@ -786,6 +807,11 @@ export function TopupDialog({
             cannot be scanned is the contradiction the payer would act on — they would scan it,
             get nothing, and have no idea which of the two messages to believe. A canceled order
             is the same: the QR is void, so it reads ORDER CANCELED rather than CODE EXPIRED. */}
+        {/* Crypto leads with its own card — the shared CryptoPayOptions renders QR, address and
+            coin picker in one piece, exactly as the billing checkout does. */}
+        {topup.cryptoInvoiceId && !dead && !canceled && <div className="crypto-options-card">
+          <CryptoPayOptions invoiceId={topup.cryptoInvoiceId} onSelect={setSelectedCrypto} onCopyError={setError} />
+        </div>}
         {canceled
           ? <div className="topup-qr topup-qr-dead" aria-hidden>
               <span className="topup-qr-void"><QrCode size={30}/><small>ORDER CANCELED</small></span>
@@ -794,17 +820,27 @@ export function TopupDialog({
           ? <div className="topup-qr topup-qr-dead" aria-hidden>
               <span className="topup-qr-void"><QrCode size={30}/><small>CODE EXPIRED</small></span>
             </div>
-          : topup.cryptoInvoiceId && !selectedCrypto
+          : topup.cryptoInvoiceId
           ? null
           : <div className="topup-qr">
               {topup.qrString
-                ? <QrCanvas value={topup.qrString}/>
-                : topup.cryptoInvoiceId && selectedCrypto
-                ? <QrCanvas value={selectedCrypto.address} />
-                : topup.cryptoInvoiceId
-                ? null
+                ? <PaymentQr value={topup.qrString} size={280}/>
                 : <div className="table-empty"><QrCode size={22}/><strong>No QR returned</strong></div>}
             </div>}
+        {topup.qrString && !dead && !canceled && <div className="qr-image-actions">
+          {topup.isSandbox && topup.qrImageUrl && <button type="button" className="qr-image-action"
+            onClick={() => void copyText(topup.qrImageUrl!).then(ok => ok ? setCopied(true) : setError("Could not copy the QR image URL."))}
+            aria-label="Copy QR image URL" title="Copy QR image URL"><Copy size={15}/></button>}
+          {/* Always offered: the slip is drawn locally from qrString, so it works in sandbox too. */}
+          <button type="button" className="qr-image-action qr-image-action-primary"
+            onClick={() => void renderBrandedQrCard({ value: topup.qrString!, method: "QRIS", amount: formatRupiah(topup.totalIdr), orderId: topup.orderId }).then(dataUrl => {
+              const link = document.createElement("a");
+              link.download = `devora-qris-${topup.orderId}.png`;
+              link.href = dataUrl;
+              link.click();
+            }).catch(() => setError("Could not download the QR image. Please try again."))}
+            aria-label="Download QR image" title="Download QR image"><Download size={16}/></button>
+        </div>}
         <div className="topup-facts">
           <div className="topup-fact">
             <small>YOU PAY</small>
@@ -833,10 +869,6 @@ export function TopupDialog({
         <PaymentExpiryNotice />
       </div>
 
-      {/* Crypto payment options — OUTSIDE topup-pay, own bordered card */}
-      {topup.cryptoInvoiceId && <div style={{ border: "1px solid rgba(23,20,13,.15)", borderRadius: 8, padding: "12px 14px", marginTop: 8, background: "var(--paper)" }}>
-        <CryptoPayOptions invoiceId={topup.cryptoInvoiceId} onSelect={setSelectedCrypto} onCopyError={setError} />
-      </div>}
 
       {/* The code is dead but the order never settled. Without this the dialog kept showing a
           scannable QR and "waiting for payment" indefinitely, because the local countdown and
