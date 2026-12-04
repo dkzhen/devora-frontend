@@ -14,7 +14,7 @@ import { formatTokens } from "@/lib/tokens";
 import { formatCredits, formatRupiah, formatUsd } from "@/lib/credits";
 import { CLERK_ENABLED } from "@/lib/clerk-config";
 import { PackageActions } from "@/components/package-actions";
-import { CryptoPayOptions, type CryptoOption } from "@/components/topup-dialog";
+import { CryptoPayOptions, channelIcon, type CryptoOption } from "@/components/topup-dialog";
 import { ProviderMark } from "@/components/provider-mark";
 import { ModelNodeMap } from "@/components/model-node-map";
 import { Modal } from "@/components/modal";
@@ -49,7 +49,7 @@ type Subscription = {
    * against an older backend must degrade rather than crash. Reading `.length` on a response that
    * had not been redeployed is exactly what broke this page once.
    */
-  models?: { id?: string; name: string; provider: string }[];
+  models?: { id?: string; name: string; provider: string; available?: boolean }[];
   /** Live but fully spent — the allowance is gone while the window is still open. */
   exhausted: boolean;
 };
@@ -70,7 +70,7 @@ type PlanPackage = {
   baseConcurrency: number | null;
   throttledConcurrency: number | null;
   modelCount: number;
-  models?: { id?: string; name: string; provider: string }[];
+  models?: { id?: string; name: string; provider: string; available?: boolean }[];
 };
 
 type PricingPlan = {
@@ -277,7 +277,7 @@ function pageWindow(current: number, total: number): (number | "gap")[] {
  * Promo: shows package value (tokens/credits) vs what pay-as-you-go would cost.
  */
 function PackageShareCard({ sub, unlimited, used, cap, pct, throttled, exhausted, models, price }: {
-  sub: Subscription; unlimited: boolean; used: number; cap: number | null; pct: number | null; throttled: boolean; exhausted: boolean; models: { id?: string; provider: string; name: string }[]; price: number;
+  sub: Subscription; unlimited: boolean; used: number; cap: number | null; pct: number | null; throttled: boolean; exhausted: boolean; models: { id?: string; provider: string; name: string; available?: boolean }[]; price: number;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
@@ -443,7 +443,6 @@ function PackageShareCard({ sub, unlimited, used, cap, pct, throttled, exhausted
  * subscription the account holds rather than assuming one.
  */
 function SubscriptionCard({ sub, onChanged, price }: { sub: Subscription; onChanged: () => void; price: number }) {
-  const MODELS_SHOWN = 4;
   const [allModels, setAllModels] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const models = sub.models ?? [];
@@ -512,34 +511,26 @@ function SubscriptionCard({ sub, onChanged, price }: { sub: Subscription; onChan
 
     {pct !== null && <div className="billing-sub-bar"><i style={{ width: `${pct}%` }}/></div>}
 
-    {/* What the allowance actually covers. A count alone leaves the customer holding a package
-        and still unable to tell whether the model they want is inside it. */}
-    <div className={`billing-sub-models${allModels ? " billing-sub-models-expanded" : ""}`}>
+    {/* What the allowance actually covers. Drawn the same way the browse cards draw theirs:
+        a count, then overlapping circular provider marks, then a Details control. One shape
+        for "these are the models" across the page means the eye learns it once. */}
+    <div className="billing-sub-models">
       <span className="billing-sub-models-label">Models</span>
       {models.length === 0
         ? <p className="billing-sub-models-none">No models listed — this package covers nothing.</p>
-        : <>
-            <div className={`model-chips${allModels ? "" : " model-chips-mini"}`}>
-              {(allModels ? models : models.slice(0, MODELS_SHOWN)).map(m =>
-                // When collapsed AND there are more than MODELS_SHOWN, show icon-only chips
-                // to save space. When collapsed but everything fits (≤ MODELS_SHOWN), show
-                // full names — a handful of icons with no names tells the user nothing.
-                (allModels || models.length <= MODELS_SHOWN)
-                  ? <span className="model-chip" key={`${m.provider}/${m.name}`}>
-                      <ProviderMark provider={m.provider} size={16}/>
-                      <span>{m.name}</span>
-                    </span>
-                  : <span className="model-chip-mini" key={`${m.provider}/${m.name}`} title={m.name}>
-                      <ProviderMark provider={m.provider} size={18}/>
-                    </span>)}
-              {/* Inside the row: the control belongs to the stack, so sitting at the end of it
-                  reads as "and the rest" rather than as a separate line item below. */}
-              {models.length > MODELS_SHOWN && <button
-                className="models-more" type="button" onClick={() => setAllModels(v => !v)}>
-                {allModels ? "Show fewer" : `+${models.length - MODELS_SHOWN} more`}
-              </button>}
-            </div>
-          </>}
+        : <div className="model-chips model-chips-mini pkg-model-marks billing-sub-marks">
+            <span className="pkg-model-count">{models.length}</span>
+            {models.slice(0, 3).map((m, i) =>
+              <span className={m.available === false ? "model-chip-mini model-chip-mini-off" : "model-chip-mini"}
+                key={`${m.provider}/${m.name}-${i}`}
+                title={m.available === false ? `${m.provider} · ${m.name} — unavailable` : `${m.provider} · ${m.name}`}>
+                <ProviderMark provider={m.provider} size={18}/>
+              </span>)}
+            <button className="models-more pkg-models-details" type="button"
+              onClick={() => setAllModels(true)}>
+              Details
+            </button>
+          </div>}
     </div>
 
     <div className="billing-sub-foot">
@@ -552,6 +543,31 @@ function SubscriptionCard({ sub, onChanged, price }: { sub: Subscription; onChan
             : <><ShieldCheck size={14}/> {unlimited ? "Package active — unlimited tokens, full speed" : `Package active — ${formatCounter(cap !== null ? cap - used : 0)} tokens remaining`}</>}
       </span>
     </div>
+
+    {allModels && (
+      <Modal
+        open={allModels}
+        onClose={() => setAllModels(false)}
+        title={`Models in ${sub.name}`}
+        subtitle={`Every model this package covers (${models.length}).`}
+        footer={<button className="button button-ink compact-button" type="button" onClick={() => setAllModels(false)}><Check size={15}/> Done</button>}
+      >
+        {/* Every model, in the same marked chip the browse popups use: a package keeps listing
+            a model after it is switched off, so the list would otherwise promise a model the
+            customer cannot call. */}
+        <div className="model-chips" style={{ gap: 7 }}>
+          {models.map(m => <span
+            className={m.available === false ? "model-chip model-chip-off" : "model-chip"}
+            key={`${m.provider}/${m.name}`}
+            title={m.available === false ? `${m.provider} · ${m.name} — currently unavailable` : `${m.provider} · ${m.name}`}
+          >
+            <ProviderMark provider={m.provider} size={16}/>
+            <span>{m.name}</span>
+            {m.available === false && <em className="model-chip-flag">unavailable</em>}
+          </span>)}
+        </div>
+      </Modal>
+    )}
 
     {shareOpen && (
       <Modal
@@ -584,7 +600,7 @@ export default function BillingPage() {
   const [pubStatus, setPubStatus] = useState<Status>("loading");
   // QRIS purchase modal state.
   const [qrOpen, setQrOpen] = useState(false);
-  const [modelPopup, setModelPopup] = useState<{ models: { id?: string; name: string; provider: string }[]; name: string } | null>(null);
+  const [modelPopup, setModelPopup] = useState<{ models: { id?: string; name: string; provider: string; available?: boolean }[]; name: string } | null>(null);
   const [detailPopup, setDetailPopup] = useState<{ plan: PricingPlan; lang: "en" | "id" } | null>(null);
   const [cancelReason, setCancelReason] = useState<{ orderId: string; reason: string } | null>(null);
   const [qrOrder, setQrOrder] = useState<{
@@ -628,6 +644,17 @@ export default function BillingPage() {
   const [paymentPopupBusy, setPaymentPopupBusy] = useState(false);
   const [paymentPopupError, setPaymentPopupError] = useState("");
   const [selectedMethodId, setSelectedMethodId] = useState("");
+  /** Buyer-facing channels for the plan checkout; empty means "fall back to the flat list". */
+  /**
+   * Buyer-facing channels for the plan checkout. Empty means the backend (or this deploy)
+   * has no channel grouping yet, and the picker falls back to the flat method list.
+   */
+  const [paymentChannels, setPaymentChannels] = useState<Array<{
+    id: string; name: string; subtitle: string; category: string; currency: string;
+    icon: string | null; visibility: string; isActive: boolean;
+    available: boolean; preferredGatewayId: string | null;
+    gateways: Array<{ id: string; name: string; gateway: string }>;
+  }>>([]);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
 
   const [invoiceResult, setInvoiceResult] = useState<InvoiceResult | null>(null);
@@ -926,6 +953,31 @@ export default function BillingPage() {
       const filtered = allowedCategories.size === 0
         ? all
         : all.filter(m => allowedCategories.has(m.category));
+
+      // Channels are the buyer-facing grouping, and they are what the picker renders when
+      // they load. Best-effort: the flat method list above still works, so a channels
+      // failure degrades to the old behaviour instead of blocking the purchase.
+      try {
+        const cRes = await fetch("/backend/api/v1/payment/channels", {
+          headers: { Authorization: `Bearer ${token ?? ""}` },
+        });
+        if (cRes.ok) {
+          const cData = await cRes.json() as { channels?: typeof paymentChannels };
+          // Two filters, and both matter:
+          //   visibility — a channel that is not launched (VA/GoPay/DANA) must not appear;
+          //   category   — the plan only accepts some rails, so a channel it cannot charge
+          //                is not an option either.
+          // The backend already hides unlaunched channels from non-superusers; repeating it
+          // here keeps the rule true even if a response is spliced from a cached superuser
+          // call or an older deploy.
+          setPaymentChannels(
+            (cData.channels ?? []).filter(c =>
+              (c.visibility === "active" || c.visibility === "private")
+              && (allowedCategories.size === 0 || allowedCategories.has(c.category)),
+            ),
+          );
+        }
+      } catch { /* keep the flat list */ }
       // Do not preselect a method whose gateway is down — it renders disabled and Continue
       // would refuse it. Fall back to the first available method that is not credit-short.
       const methodAvailable = (m: PaymentMethodItem) => m.available !== false;
@@ -961,10 +1013,14 @@ export default function BillingPage() {
   /** Confirm payment with selected method — calls new /api/v1/payment/orders. */
   const confirmPayment = async () => {
     if (!paymentPopup || !selectedMethodId) return;
-    const chosen = paymentPopup.methods.find(m => m.id === selectedMethodId);
+    // Same rule as the top-up dialog: the id may be a channel's preferred gateway, which the
+    // flat method list does not necessarily contain. Accept either source.
+    const chosen = paymentPopup.methods.find(m => m.id === selectedMethodId)
+      ?? paymentChannels.flatMap(c => c.gateways).find(g => g.id === selectedMethodId);
     if (!chosen) { setPaymentPopupError("Please select a payment method."); return; }
-    if (chosen.available === false) {
-      setPaymentPopupError(`${chosen.unavailableReason || "Temporarily unavailable."} Please choose another method.`);
+    if ("available" in chosen && chosen.available === false) {
+      const reason = "unavailableReason" in chosen ? chosen.unavailableReason : null;
+      setPaymentPopupError(`${reason || "Temporarily unavailable."} Please choose another method.`);
       return;
     }
     setPaymentPopupBusy(true);
@@ -1479,7 +1535,10 @@ export default function BillingPage() {
                     when it covers twenty. */}
                 <span className="pkg-model-count">{pkg.models.length}</span>
                 {pkg.models.slice(0, 3).map((m, i) =>
-                  <span className="model-chip-mini" key={`${m.provider}/${m.name}-${i}`} title={`${m.provider} · ${m.name}`}>
+                  <span
+                    className={m.available === false ? "model-chip-mini model-chip-mini-off" : "model-chip-mini"}
+                    key={`${m.provider}/${m.name}-${i}`}
+                    title={m.available === false ? `${m.provider} · ${m.name} — unavailable` : `${m.provider} · ${m.name}`}>
                     <ProviderMark provider={m.provider} size={18}/>
                   </span>)}
                 {/* Always present, even when the package lists one model: it is the only way
@@ -1759,9 +1818,16 @@ export default function BillingPage() {
             where" — and two chips next to each other can sit on different upstreams. */}
         <ModelNodeMap models={modelPopup.models} label="Node layout"/>
         <div className="model-chips" style={{ gap: 7, marginTop: 12 }}>
-          {modelPopup.models.map(m => <span className="model-chip" key={`${m.provider}/${m.name}`}>
+          {/* Same marking as the Details popup: a package keeps listing a model after it is
+              switched off, so the chip has to say so rather than implying it is callable. */}
+          {modelPopup.models.map(m => <span
+            className={m.available === false ? "model-chip model-chip-off" : "model-chip"}
+            key={`${m.provider}/${m.name}`}
+            title={m.available === false ? `${m.provider} · ${m.name} — currently unavailable` : `${m.provider} · ${m.name}`}
+          >
             <ProviderMark provider={m.provider} size={16}/>
             <span>{m.name}</span>
+            {m.available === false && <em className="model-chip-flag">unavailable</em>}
           </span>)}
         </div>
       </>}
@@ -1819,9 +1885,17 @@ export default function BillingPage() {
         {pkg.models && pkg.models.length > 0 && <div className="detail-models">
           <span className="detail-section-label">{t("Models", "Model")}</span>
           <div className="model-chips" style={{ gap: 7 }}>
-            {pkg.models.map(m => <span className="model-chip" key={`${m.provider}/${m.name}`}>
+            {/* A model stays listed after it is switched off, so the list and the truth can
+                disagree. Marking the disabled one is the whole point of this row: without it
+                the customer reads a name they cannot call and finds out at request time. */}
+            {pkg.models.map(m => <span
+              className={m.available === false ? "model-chip model-chip-off" : "model-chip"}
+              key={`${m.provider}/${m.name}`}
+              title={m.available === false ? `${m.provider} · ${m.name} — currently unavailable` : `${m.provider} · ${m.name}`}
+            >
               <ProviderMark provider={m.provider} size={16}/>
               <span>{m.name}</span>
+              {m.available === false && <em className="model-chip-flag">{t("unavailable", "tidak tersedia")}</em>}
             </span>)}
           </div>
         </div>}
@@ -1949,8 +2023,38 @@ export default function BillingPage() {
             </div>;
           })()}
           <PaymentExpiryNotice />
+          {/* Same heading the top-up dialog uses. Without it the modal went straight from the
+              plan summary into radio rows, which read as loose options with no subject. */}
+          <div className="payment-method-heading">Payment method</div>
           <div className="payment-method-list">
-          {(["credits", "idr", "usd"] as const).map(cat => {
+          {paymentChannels.length > 0
+            ? paymentChannels.map(c => {
+                // One row per CHANNEL. The price is shown per rail above, so this row only
+                // has to name the choice and say whether it can be taken right now.
+                const preferredId = c.preferredGatewayId;
+                const selected = !!preferredId && selectedMethodId === preferredId;
+                const disabled = !c.available || !preferredId;
+                return (
+                  <label key={c.id} className={`payment-method-option${selected ? " selected" : ""}${disabled ? " disabled" : ""}`}>
+                    <input
+                      type="radio"
+                      name="paymentMethod"
+                      value={preferredId ?? ""}
+                      checked={selected}
+                      onChange={() => preferredId && !disabled && setSelectedMethodId(preferredId)}
+                      disabled={disabled}
+                    />
+                    <div className="payment-method-info">
+                      <strong>{c.name}{disabled && <span className="payment-insufficient"> · Temporarily unavailable</span>}</strong>
+                      {c.subtitle && <small>{c.subtitle}</small>}
+                    </div>
+                    <span className={`payment-channel-icon payment-channel-icon-${c.icon ?? "none"}`} aria-hidden="true">
+                      {channelIcon(c.icon, 16)}
+                    </span>
+                  </label>
+                );
+              })
+            : (["credits", "idr", "usd"] as const).map(cat => {
             const catMethods = paymentPopup.methods.filter(m => m.category === cat);
             if (catMethods.length === 0) return null;
             const catLabel = cat === "credits" ? "Credits" : cat === "idr" ? "IDR (Indonesia Rupiah)" : "USD (Global)";
@@ -1958,9 +2062,6 @@ export default function BillingPage() {
               <div key={cat} className="payment-method-group">
                 <small className="payment-method-cat">{catLabel}</small>
                 {catMethods.map(m => {
-                  // One base price, rendered per rail. IDR reads it directly; USD converts
-                  // at the live rate the backend served with the methods (no hardcoded
-                  // divisor), and CREDITS converts through IDR→CREDITS from the same table.
                   const price = paymentPopup.plan.price;
                   const usdRate = paymentPopup.usdRate;
                   const idrToCredits = paymentPopup.rates?.idrToCredits ?? 0;

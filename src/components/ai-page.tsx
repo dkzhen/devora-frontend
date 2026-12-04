@@ -453,6 +453,32 @@ export default function AIPage() {
     <div className="page-heading"><div><div className="eyebrow small-eyebrow"><Activity size={14}/> SERVICES / AI GATEWAY</div><h1>AI Gateway</h1><p>One base URL for the models you use to build.</p></div></div>
 
     <section className="console-section base-section"><div className="section-title-row"><div><span className="section-index">01</span><div><h2>Base URL</h2><p>Use this base URL in your AI client configuration.</p></div></div></div><div className="base-url-row">{credStatus === "ready" && credentials ? <><code>{credentials.baseUrl}</code><CopyButton text={credentials.baseUrl}/></> : <RowState status={credStatus} message={credError} onRetry={() => void loadCredentials()}/>}</div>
+    <div className="base-compat-grid">
+      <article className="base-compat-card base-compat-card-live">
+        <div className="base-compat-head">
+          <span className="base-compat-icon"><Zap size={14}/></span>
+          <strong>OpenAI-compatible</strong>
+          <span className="base-compat-status base-compat-status-live">Active</span>
+        </div>
+        <p className="base-compat-desc">Point any OpenAI SDK or client at the base URL above.</p>
+        <div className="base-compat-field">
+          <small>ENDPOINT</small>
+          <code>/v1/chat/completions</code>
+        </div>
+      </article>
+      <article className="base-compat-card base-compat-card-soon">
+        <div className="base-compat-head">
+          <span className="base-compat-icon"><Lock size={14}/></span>
+          <strong>Anthropic-compatible</strong>
+          <span className="base-compat-status base-compat-status-soon">Soon</span>
+        </div>
+        <p className="base-compat-desc">Native Messages API support for Claude SDKs is in progress.</p>
+        <div className="base-compat-field">
+          <small>ENDPOINT</small>
+          <code>/v1/messages</code>
+        </div>
+      </article>
+    </div>
     <div className="base-test-row">
       <button className="button button-outline compact-button" onClick={testConnection} disabled={credStatus !== "ready" || test === "testing"}><Zap size={15}/>{test === "testing" ? "Testing…" : test === "success" ? "Connected" : test === "failed" ? "Failed" : "Test connection"}</button>
       {test === "success" && <div className="test-notif test-notif-ok"><Check size={15}/> Connection successful.</div>}

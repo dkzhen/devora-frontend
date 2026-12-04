@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { AlertTriangle, Archive, ArchiveRestore, Check, Coins, Lock, LockOpen, Loader2, RefreshCw, Save, X } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, Check, ChevronDown, ChevronUp, Coins, Lock, LockOpen, Loader2, RefreshCw, Save, X } from "lucide-react";
 import { formatRupiah, moneyToCredits } from "@/lib/credits";
 import { Modal } from "@/components/modal";
+import { channelIcon } from "@/components/topup-dialog";
 
 /**
  * The credit-to-rupiah rate: the one number that prices every top-up and values every balance.
@@ -56,6 +57,22 @@ type CoinRail = {
   name: string;
   isEnabled: boolean;
 };
+
+/**
+ * "QRIS — LuvoraPay" from a channel name and a gateway's own label.
+ *
+ * The stored label usually ALREADY carries the channel prefix ("QRIS — LuvoraPay"), because
+ * that is what the old flat picker showed. Composing unconditionally produced
+ * "QRIS — QRIS — LuvoraPay". This keeps the composition for a plainly-named gateway
+ * ("Midtrans") while never doubling a label that is already complete.
+ */
+function gatewayLabel(channelName: string, gatewayName: string): string {
+  const ch = channelName.trim();
+  const gw = gatewayName.trim();
+  if (!ch) return gw;
+  if (gw.toLowerCase().startsWith(ch.toLowerCase())) return gw;
+  return `${ch} — ${gw}`;
+}
 
 export function AdminPaymentPage() {
   const { getToken } = useAuth();
@@ -142,6 +159,90 @@ export function AdminPaymentPage() {
 
   // Gateway detail modal.
   const [gatewayModal, setGatewayModal] = useState<PaymentMethod | null>(null);
+
+  // ---------------------------------------------------------------------------
+  // Channels: the buyer-facing grouping, with each gateway's failover position.
+  //
+  // Kept beside `methods` rather than replacing it. `methods` is the gateway inventory
+  // (health, mode, visibility); `channels` is the routing view. An operator needs both —
+  // "is this processor healthy" and "where does it sit in the ladder" are different
+  // questions and neither answers the other.
+  // ---------------------------------------------------------------------------
+  type ChannelGateway = {
+    id: string; name: string; gateway: string; category: string; currency: string;
+    visibility: string; isActive: boolean; priority: number; sortOrder: number;
+    routingEnabled: boolean; icon: string | null; description: string | null;
+  };
+  type Channel = {
+    id: string; name: string; subtitle: string; category: string; currency: string;
+    icon: string | null; sortOrder: number; visibility: string; isActive: boolean;
+    gateways: ChannelGateway[];
+  };
+  const [channels, setChannels] = useState<Channel[] | null>(null);
+  const [channelsStatus, setChannelsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [routingBusy, setRoutingBusy] = useState<string | null>(null);
+
+  const loadChannels = useCallback(async () => {
+    setChannelsStatus("loading");
+    try {
+      const res = await fetch("/backend/api/v1/admin/payment/channels", { headers: await authHeaders(), cache: "no-store" });
+      if (!res.ok) { setChannelsStatus("error"); return; }
+      const data = await res.json() as { channels?: Channel[] };
+      setChannels(data.channels ?? []);
+      setChannelsStatus("ready");
+    } catch { setChannelsStatus("error"); }
+  }, [authHeaders]);
+
+  useEffect(() => { void loadChannels(); }, [loadChannels]);
+
+  /**
+   * Move a gateway up or down its channel's failover ladder.
+   *
+   * Implemented as a swap of the two `priority` values, not an arbitrary write. Writing
+   * `priority = neighbour` alone would leave two rows equal, and the tie would then be
+   * broken by `sort_order` — which is not what the operator just asked for.
+   */
+  const moveGateway = async (channel: Channel, index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= channel.gateways.length) return;
+    const a = channel.gateways[index];
+    const b = channel.gateways[target];
+    setRoutingBusy(a.id);
+    try {
+      const h = await authHeaders();
+      const put = (id: string, priority: number) => fetch(`/backend/api/v1/admin/payment/methods/${id}/routing`, {
+        method: "PUT",
+        headers: { ...h, "content-type": "application/json" },
+        body: JSON.stringify({ priority }),
+      });
+      const [ra, rb] = await Promise.all([put(a.id, b.priority), put(b.id, a.priority)]);
+      if (!ra.ok || !rb.ok) {
+        setNotice({ kind: "error", text: "Could not change the routing order." });
+        return;
+      }
+      setNotice({ kind: "ok", text: `${a.gateway} and ${b.gateway} swapped.` });
+      await loadChannels();
+    } catch {
+      setNotice({ kind: "error", text: "Could not reach the server." });
+    } finally { setRoutingBusy(null); }
+  };
+
+  /** Turn routing for one gateway on or off, without touching its order. */
+  const toggleRouting = async (gw: ChannelGateway) => {
+    setRoutingBusy(gw.id);
+    try {
+      const res = await fetch(`/backend/api/v1/admin/payment/methods/${gw.id}/routing`, {
+        method: "PUT",
+        headers: { ...(await authHeaders()), "content-type": "application/json" },
+        body: JSON.stringify({ routingEnabled: !gw.routingEnabled }),
+      });
+      if (!res.ok) { setNotice({ kind: "error", text: "Could not change routing." }); return; }
+      setNotice({ kind: "ok", text: `${gw.gateway} routing ${gw.routingEnabled ? "disabled" : "enabled"}.` });
+      await loadChannels();
+    } catch {
+      setNotice({ kind: "error", text: "Could not reach the server." });
+    } finally { setRoutingBusy(null); }
+  };
 
   const loadMethods = useCallback(async () => {
     setMethodsStatus("loading");
@@ -337,6 +438,92 @@ export function AdminPaymentPage() {
     </div>
 
     {/* Section 00: Payment gateways — clickable list grouped by category. */}
+    {/* Channels: what a buyer picks, and the failover order behind it. Placed above the
+        gateway inventory because this is the view an operator changes most — adding a
+        processor to the QRIS ladder is a routing decision, not a health question. */}
+    <section className="console-section">
+      <div className="section-title-row">
+        <div><span className="section-index">00</span><div><h2>Channel routing</h2><p>What buyers pick, and which gateway serves it first.</p></div></div>
+      </div>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 5 }}>
+        <button className="button button-outline compact-button" type="button" onClick={() => { void loadChannels(); }} disabled={channelsStatus === "loading"}>
+          <RefreshCw size={15}/> Refresh
+        </button>
+      </div>
+
+      {channelsStatus === "loading" && <div className="usage-loading-centered"><Loader2 size={24} className="spin"/> <span>Loading channels…</span></div>}
+      {channelsStatus === "error" && <div className="usage-loading-centered"><AlertTriangle size={24}/> <span>Could not load payment channels.</span></div>}
+
+      {channelsStatus === "ready" && channels && channels.length === 0 && (
+        <div className="table-empty"><AlertTriangle size={20}/><strong>No channels configured</strong></div>
+      )}
+
+      {channelsStatus === "ready" && channels && channels.map(c => (
+        <div key={c.id} className="channel-card">
+          <div className="channel-card-head">
+            <div className="channel-card-id">
+              {/* A real glyph, not two letters: "QR" and "$" read as placeholder text and
+                  made the whole section look unfinished. */}
+              <span className={`payment-channel-icon payment-channel-icon-${c.icon ?? "none"}`} aria-hidden="true">
+                {channelIcon(c.icon, 15)}
+              </span>
+              <div>
+                <strong>{c.name}</strong>
+                {c.subtitle && <small>{c.subtitle}</small>}
+              </div>
+            </div>
+          </div>
+
+          {c.gateways.length === 0
+            ? <p className="channel-card-empty">No gateway is assigned to this channel yet, so the checkout cannot offer it.</p>
+            : <ol className="channel-ladder">
+                {c.gateways.map((g, i) => {
+                  // A gateway switched off (or archived) in Payment gateways is not a routing
+                  // decision — it is simply not available. It stays visible so the operator can
+                  // see it is still in the ladder, but it dims and its controls go inert.
+                  const dead = !g.isActive || !g.routingEnabled;
+                  return (
+                    <li key={g.id} className={`channel-rung${dead ? " channel-rung-off" : ""}`}>
+                      <span className="channel-rung-pos">{i + 1}</span>
+                      <span className="channel-rung-name">
+                        <strong>{gatewayLabel(c.name, g.name)}</strong>
+                        <small>
+                          {dead
+                            ? (g.isActive ? "routing off" : `gateway ${g.visibility}`)
+                            : "serving"}
+                        </small>
+                      </span>
+                      <span className="channel-rung-actions">
+                        <button className="icon-button" type="button" title="Move up"
+                          onClick={() => void moveGateway(c, i, -1)}
+                          disabled={dead || i === 0 || routingBusy !== null}>
+                          <ChevronUp size={15}/>
+                        </button>
+                        <button className="icon-button" type="button" title="Move down"
+                          onClick={() => void moveGateway(c, i, 1)}
+                          disabled={dead || i === c.gateways.length - 1 || routingBusy !== null}>
+                          <ChevronDown size={15}/>
+                        </button>
+                        <button className="button button-outline compact-button" type="button"
+                          onClick={() => void toggleRouting(g)}
+                          disabled={!g.isActive || routingBusy !== null}>
+                          {routingBusy === g.id
+                            ? <><Loader2 size={13} className="row-spinner"/> …</>
+                            : g.routingEnabled ? "Park" : "Enable"}
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>}
+          <p className="channel-card-note">
+            Tried top to bottom. The first gateway that is enabled and healthy serves the
+            order; the rest are fallback.
+          </p>
+        </div>
+      ))}
+    </section>
+
     <section className="console-section">
       <div className="section-title-row">
         <div><span className="section-index">00</span><div><h2>Payment gateways</h2><p>Status and health of each payment gateway.</p></div></div>

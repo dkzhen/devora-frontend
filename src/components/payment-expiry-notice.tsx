@@ -13,7 +13,7 @@ export function PaymentExpiryNotice() {
     <div className="payment-expiry-notice" role="note">
       <div className="payment-expiry-notice-body">
         <strong>Payment expires in 15 minutes</strong>
-        <span>Check the QR is still active before you transfer.</span>
+        <span>Check the QR is still active before you transfer. Pay the exact amount shown — if you send less, the transaction will remain pending.</span>
         {open && (
           <p className="payment-expiry-notice-detail">
             Once marked expired, the status is final and counted as a human error. Payments are

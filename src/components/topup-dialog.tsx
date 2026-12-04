@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import {
-  AlertTriangle, Check, Clock, Coins, Copy, Download, Loader2, RefreshCw, QrCode, X,
+  AlertTriangle, Building2, Check, Clock, Coins, Copy, CreditCard, Download, Loader2, RefreshCw, QrCode, Wallet, X,
 } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { PaymentExpiryNotice } from "@/components/payment-expiry-notice";
@@ -51,6 +51,21 @@ type PaymentMethod = {
   available?: boolean;
   /** Why the method is unavailable; shown next to the disabled option. */
   unavailableReason?: string | null;
+};
+
+/** One checkout channel, as the backend groups it. */
+type PaymentChannel = {
+  id: string;
+  name: string;
+  subtitle: string;
+  category: string;
+  currency: string;
+  icon: string | null;
+  visibility: string;
+  isActive: boolean;
+  available: boolean;
+  preferredGatewayId: string | null;
+  gateways: PaymentMethod[];
 };
 
 /** A handful of sensible sizes. The field takes any whole number of credits. */
@@ -118,6 +133,23 @@ function CoinIcon({ symbol, size = 20 }: { symbol: string; size?: number }) {
     return <span style={{ fontSize: size * 0.5, fontWeight: 700, opacity: .5, width: size, textAlign: "center" }}>{symbol.slice(0, 3)}</span>;
   }
   return <img src={src} alt={symbol} width={size} height={size} style={{ flexShrink: 0, borderRadius: "50%", opacity: COIN_ICON_DIM[symbol] ? .45 : 1 }} />;
+}
+
+/**
+ * The glyph for a channel, from the `icon` key the backend stores.
+ *
+ * A key rather than a URL: the console must not depend on a third-party host for a glyph, and
+ * an unknown key has to degrade to something neutral instead of breaking the row. The set is
+ * small and closed on purpose — see the comment on payment_channels.icon.
+ */
+export function channelIcon(key: string | null, size = 16) {
+  switch (key) {
+    case "coin": return <Coins size={size}/>;
+    case "bank": return <Building2 size={size}/>;
+    case "wallet": return <Wallet size={size}/>;
+    case "qr": return <QrCode size={size}/>;
+    default: return <CreditCard size={size}/>;
+  }
 }
 
 export function CryptoPayOptions({ invoiceId, onSelect, onCopyError, onAmountUsd }: { invoiceId: string; onSelect: (opt: CryptoOption) => void; onCopyError?: (message: string) => void; onAmountUsd?: (usd: number) => void }) {
@@ -284,6 +316,8 @@ export function TopupDialog({
   const [amountCopied, setAmountCopied] = useState(false);
   const [showCancelWarning, setShowCancelWarning] = useState(false);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  /** Channels as the backend groups them. Empty until the first fetch resolves. */
+  const [paymentChannels, setPaymentChannels] = useState<PaymentChannel[]>([]);
   const [selectedMethodId, setSelectedMethodId] = useState("");
   const [methodsLoading, setMethodsLoading] = useState(false);
   const [isSuperuser, setIsSuperuser] = useState(false);
@@ -360,6 +394,19 @@ export function TopupDialog({
         const validMethods = (data.methods ?? []).filter(m => m.category === "idr" || m.category === "usd");
         const methodAvailable = (m: PaymentMethod) => m.available !== false;
         setPaymentMethods(validMethods);
+
+        // Channels are the buyer-facing grouping: ONE row per channel, served by whichever
+        // gateway is first in its failover order. A failure here must not break the dialog —
+        // the flat method list above still renders — so it is best-effort.
+        try {
+          const cRes = await fetch("/backend/api/v1/payment/channels", {
+            headers: { Authorization: `Bearer ${token ?? ""}` },
+          });
+          if (!cancelled && cRes.ok) {
+            const cData = await cRes.json() as { channels?: PaymentChannel[] };
+            setPaymentChannels((cData.channels ?? []).filter(c => c.visibility === "active" || c.visibility === "private"));
+          }
+        } catch { /* fall back to the flat list */ }
         // Never auto-select a method whose gateway is down — the buyer would land on a
         // disabled option and the Buy button would refuse to proceed. Keep a still-valid
         // previous selection when re-fetching; otherwise pick the first active available one.
@@ -436,13 +483,20 @@ export function TopupDialog({
     const n = Number(credits);
     if (!Number.isFinite(n) || n < minTopup) { setError(`Minimum top-up is ${minTopup.toLocaleString()} credits.`); return; }
     if (!selectedMethodId) { setError("Please select a payment method."); return; }
-    const selectedMethod = paymentMethods.find(m => m.id === selectedMethodId);
+    // The selection may have come from a channel row, whose id is the PREFERRED GATEWAY's id
+    // rather than a row in the flat list. Look in both, so picking a channel does not fail
+    // validation just because the flat list omitted that gateway.
+    const selectedMethod = paymentMethods.find(m => m.id === selectedMethodId)
+      ?? paymentChannels.flatMap(c => c.gateways).find(g => g.id === selectedMethodId);
     if (!selectedMethod) { setError("Please select a payment method."); return; }
     if (selectedMethod.available === false) {
       setError(selectedMethod.unavailableReason || "Temporarily unavailable. Please choose another method.");
       return;
     }
-    if (!(selectedMethod.visibility === "active" || selectedMethod.visibility === "private" || selectedMethod.isActive)) {
+    const visible = "visibility" in selectedMethod
+      ? (selectedMethod.visibility === "active" || selectedMethod.visibility === "private")
+      : true;
+    if (!visible) {
       setError("This payment method is unavailable. Please choose another one.");
       return;
     }
@@ -770,33 +824,73 @@ export function TopupDialog({
           : paymentMethods.length === 0
             ? null
             : <div className="payment-method-list">
-                {(["credits", "idr", "usd"] as const).map(cat => {
-                  const catMethods = paymentMethods.filter(m => m.category === cat);
-                  if (catMethods.length === 0) return null;
-                  const catLabel = cat === "credits" ? "Credits" : cat === "idr" ? "IDR (Indonesia Rupiah)" : "USD (Global)";
-                  return (
-                    <div key={cat} className="payment-method-group">
-                      <small className="payment-method-cat">{catLabel}</small>
-                      {catMethods.map(m => {
-                        const selected = selectedMethodId === m.id;
-                        const gatewayDown = m.available === false;
-                        const isDisabled = gatewayDown || !(m.visibility === "active" || m.visibility === "private" || m.isActive);
-                        const disabledReason = gatewayDown
-                          ? ` · ${(m.unavailableReason || "Temporarily unavailable").replace(/^\s*·\s*/, "")}`
-                          : isDisabled ? " · Unavailable" : "";
-                        return (
-                          <label key={m.id} className={`payment-method-option${selected ? " selected" : ""}${isDisabled ? " disabled" : ""}`}>
-                            <input type="radio" name="topupPaymentMethod" value={m.id} checked={selected} onChange={() => !isDisabled && setSelectedMethodId(m.id)} disabled={isDisabled} />
-                            <div className="payment-method-info">
-                              <strong>{m.name}{isDisabled && <span className="payment-insufficient">{disabledReason}</span>}</strong>
-                              {m.description && <small>{m.description}</small>}
-                            </div>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
+                {/* Channels, not gateways. The buyer picks "QRIS" once; which processor
+                    serves it is our problem, decided by the failover order the operator set
+                    in the admin console. The old rendering listed one row per processor,
+                    so three names for the same choice competed for the same click.
+                    `paymentChannels` empty (older backend) falls back to the flat list. */}
+                {paymentChannels.length > 0
+                  ? paymentChannels.map(c => {
+                      const preferred = c.preferredGatewayId
+                        ? c.gateways.find(g => g.id === c.preferredGatewayId) ?? null
+                        : null;
+                      const selected = !!preferred && selectedMethodId === preferred.id;
+                      const disabled = !c.available || !preferred;
+                      return (
+                        <label
+                          key={c.id}
+                          className={`payment-method-option${selected ? " selected" : ""}${disabled ? " disabled" : ""}`}
+                        >
+                          <input
+                            type="radio"
+                            name="topupPaymentMethod"
+                            value={preferred?.id ?? ""}
+                            checked={selected}
+                            onChange={() => preferred && !disabled && setSelectedMethodId(preferred.id)}
+                            disabled={disabled}
+                          />
+                          <div className="payment-method-info">
+                            <strong>
+                              {c.name}
+                              {disabled && (
+                                <span className="payment-insufficient"> · Temporarily unavailable</span>
+                              )}
+                            </strong>
+                            {c.subtitle && <small>{c.subtitle}</small>}
+                          </div>
+                          <span className={`payment-channel-icon payment-channel-icon-${c.icon ?? "none"}`} aria-hidden="true">
+                            {channelIcon(c.icon, 16)}
+                          </span>
+                        </label>
+                      );
+                    })
+                  : (["credits", "idr", "usd"] as const).map(cat => {
+                      const catMethods = paymentMethods.filter(m => m.category === cat);
+                      if (catMethods.length === 0) return null;
+                      const catLabel = cat === "credits" ? "Credits" : cat === "idr" ? "IDR (Indonesia Rupiah)" : "USD (Global)";
+                      return (
+                        <div key={cat} className="payment-method-group">
+                          <small className="payment-method-cat">{catLabel}</small>
+                          {catMethods.map(m => {
+                            const selected = selectedMethodId === m.id;
+                            const gatewayDown = m.available === false;
+                            const isDisabled = gatewayDown || !(m.visibility === "active" || m.visibility === "private" || m.isActive);
+                            const disabledReason = gatewayDown
+                              ? ` · ${(m.unavailableReason || "Temporarily unavailable").replace(/^\s*·\s*/, "")}`
+                              : isDisabled ? " · Unavailable" : "";
+                            return (
+                              <label key={m.id} className={`payment-method-option${selected ? " selected" : ""}${isDisabled ? " disabled" : ""}`}>
+                                <input type="radio" name="topupPaymentMethod" value={m.id} checked={selected} onChange={() => !isDisabled && setSelectedMethodId(m.id)} disabled={isDisabled} />
+                                <div className="payment-method-info">
+                                  <strong>{m.name}{isDisabled && <span className="payment-insufficient">{disabledReason}</span>}</strong>
+                                  {m.description && <small>{m.description}</small>}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
               </div>}
       </div>
     </>}

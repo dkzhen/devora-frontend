@@ -7,6 +7,7 @@ import { ArrowDownToLine, ArrowUpFromLine, AudioLines, Brain, Eye, Gauge, Key, L
 import { Brand, PrimaryLink } from "@/components/brand";
 import { PublicFooter } from "@/components/public-footer";
 import { ProviderMark } from "@/components/provider-mark";
+import { PlanMark } from "@/components/plan-mark";
 import { PriceTag, pct, showPct } from "@/components/price-tag";
 import { Select } from "@/components/select";
 import { formatContext } from "@/lib/tokens";
@@ -90,6 +91,28 @@ function useCatalogue() {
  */
 function isFreePrice(m: PublicModel, value: string): boolean {
   return m.free || Number(value) === 0;
+}
+
+const HEALTH_SEGS_MAX = 24;
+/** Width budget for the whole bottom-right cluster, in px. */
+const HEALTH_ROW_BUDGET = 190;
+/** One plan tile: 26px wide plus a 5px gap. */
+const PLAN_TILE_STEP = 31;
+
+/**
+ * How many health segments fit once the plan tiles have taken their share.
+ *
+ * The bar used to be a fixed 24 segments with the tiles drawn on top of its tail, which hid
+ * whatever health the covered end carried — on a two-plan model that was a third of the bar.
+ * Sizing the bar to the space actually left means nothing is hidden, and the cluster keeps
+ * the same overall width whether the model grants one plan or three.
+ *
+ * A segment is 6px with a 2px gap, so each costs 8px after the first.
+ */
+function healthSegmentCount(planCount: number): number {
+  const tiles = planCount > 0 ? planCount * PLAN_TILE_STEP : 0;
+  const barWidth = Math.max(56, HEALTH_ROW_BUDGET - tiles);
+  return Math.max(7, Math.min(HEALTH_SEGS_MAX, Math.floor((barWidth + 2) / 8)));
 }
 
 function capabilityChips(m: PublicModel): string[] {
@@ -280,9 +303,6 @@ export function ModelsPage() {
                   a range on a label this small is more words than the label can carry. */}
               {!m.free && saving !== null && <b className="mp-off">{showPct(saving)}</b>}
               {m.free && <b className="land-free-pill">EVENT</b>}
-              {/* The access badge moved to the foot of the card, beside the capabilities, where
-                  the two halves of "what can it do / who can use it" sit opposite each other. It
-                  is not repeated here — one statement of access, not two. */}
             </div>
           </div>
 
@@ -327,14 +347,6 @@ export function ModelsPage() {
             {/* Access is its own fact, so it sits in the grid rather than on a row beneath it.
                 Without this the facts row held two prices and a context figure, and the pair that
                 answers "what can it do / who can use it" hung underneath, unrelated to them. */}
-            {restricted.length > 0 && <div>
-              <dt>Restricted</dt>
-              <dd>
-                <span className="mp-caps-row">
-                  {restricted.map(plan => <span key={plan} className="mp-plan-text">{plan}</span>)}
-                </span>
-              </dd>
-            </div>}
 
             {restricted.length > 0 && capabilityChips(m).length > 0 && <div className="mp-facts-wide">
               <dt>Capabilities</dt>
@@ -352,14 +364,27 @@ export function ModelsPage() {
                 Always rendered — bar + label for every card.
                 Green = healthy, orange = errors, gray = no traffic. */}
             <span className="mp-health">
-              <span className="mp-health-segs">
-                {Array.from({ length: 24 }, (_, i) => {
-                  if (!m.health) return <span key={i} style={{ background: "#d8d1c5" }} />;
-                  const errorSegs = Math.round((m.health.errors / m.health.total) * 24);
-                  const isOrange = i < errorSegs;
-                  return <span key={i} style={{ background: isOrange ? "#FE9A00" : "#00BC7D" }} />;
-                })}
-              </span>
+              {(() => {
+                // Segments are derived from how many plan tiles follow, so the bar shortens
+                // instead of being covered. One number, used for both the length and the
+                // error share, so the two can never disagree.
+                const segs = healthSegmentCount(m.accessPlans.length);
+                const errorSegs = m.health
+                  ? Math.round((m.health.errors / m.health.total) * segs)
+                  : 0;
+                return <span className="mp-health-segs">
+                  {Array.from({ length: segs }, (_, i) => {
+                    if (!m.health) return <span key={i} style={{ background: "#d8d1c5" }} />;
+                    return <span key={i} style={{ background: i < errorSegs ? "#FE9A00" : "#00BC7D" }} />;
+                  })}
+                </span>;
+              })()}
+              {/* Which plans may call this model, in the same flow immediately after the bar.
+                  Because the bar's length already accounts for these tiles, they sit beside it
+                  rather than on top of it — no segment is ever hidden behind an icon. */}
+              {m.accessPlans.length > 0 && <span className="mp-plan-marks" aria-label={`Available on ${m.accessPlans.join(", ")}`}>
+                {m.accessPlans.map(plan => <PlanMark key={plan} plan={plan} size={15}/>)}
+              </span>}
             </span>
           </dl>
         </article>;

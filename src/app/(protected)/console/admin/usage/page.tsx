@@ -33,6 +33,13 @@ type UsageRow = {
   ttftMs: number | null;
   /** Whether captured bodies exist. The bodies themselves are fetched on demand. */
   hasBody: boolean;
+  /** What the provider answered, before masking. NULL when we never called it. */
+  upstreamStatus: number | null;
+  upstreamMs: number | null;
+  requestId: string | null;
+  requestBytes: number | null;
+  promptTokensEstimated: boolean;
+  modelRequested: string | null;
 };
 
 /** One request's detail, loaded when a row is opened. */
@@ -41,6 +48,18 @@ type RequestDetail = {
   endpoint: string;
   isStream: boolean;
   statusCode: number;
+  /** What the provider answered, before we masked it. NULL when it was never called. */
+  upstreamStatus: number | null;
+  upstreamErrorCode: string | null;
+  upstreamErrorMessage: string | null;
+  upstreamMs: number | null;
+  requestId: string | null;
+  requestBytes: number | null;
+  /** True when the token counts are a local estimate, not reported by the provider. */
+  promptTokensEstimated: boolean;
+  modelRequested: string | null;
+  promptTokens: number;
+  completionTokens: number;
 };
 
 /** One account's all-time totals — from the stored counters, not the ledger below. */
@@ -540,7 +559,14 @@ export default function AdminUsagePage() {
           <div className="request-detail-grid">
             <div className={`detail-status-card ${body.statusCode >= 400 ? "detail-status-fail" : "detail-status-ok"}`}>
               <span className="detail-status-code">{body.statusCode}</span>
-              <span className="detail-status-label">{body.statusCode >= 400 ? "Failed" : body.statusCode >= 300 ? "Redirect" : "Success"}</span>
+              <span className="detail-status-label">Client saw · {body.statusCode >= 400 ? "Failed" : body.statusCode >= 300 ? "Redirect" : "Success"}</span>
+            </div>
+            {/* The provider's own answer, beside the masked one. These two are the pair an
+                operator needs: a 503 here and a 524 there says "the origin timed out", which
+                neither number says on its own. */}
+            <div className={`detail-status-card ${body.upstreamStatus === null ? "detail-status-unknown" : body.upstreamStatus >= 400 ? "detail-status-fail" : "detail-status-ok"}`}>
+              <span className="detail-status-code">{body.upstreamStatus === null ? "—" : body.upstreamStatus}</span>
+              <span className="detail-status-label">Upstream returned{body.upstreamStatus === null ? " · never called" : ""}</span>
             </div>
             <div className="detail-info-card">
               <div className="detail-info-row">
@@ -551,7 +577,41 @@ export default function AdminUsagePage() {
                 <span className="detail-info-key">Stream</span>
                 <strong className="detail-info-val">{body.isStream ? "Yes" : "No"}</strong>
               </div>
+              {body.upstreamMs !== null && <div className="detail-info-row">
+                <span className="detail-info-key">Upstream latency</span>
+                <strong className="detail-info-val">{body.upstreamMs.toLocaleString()} ms{body.upstreamMs >= 60000 ? ` (${(body.upstreamMs / 1000).toFixed(1)}s)` : ""}</strong>
+              </div>}
+              {body.requestBytes !== null && <div className="detail-info-row">
+                <span className="detail-info-key">Request size</span>
+                <strong className="detail-info-val">
+                  {body.requestBytes.toLocaleString()} bytes ({(body.requestBytes / 1024).toFixed(1)} KB)
+                </strong>
+              </div>}
+              <div className="detail-info-row">
+                <span className="detail-info-key">Tokens</span>
+                <strong className="detail-info-val">
+                  {body.promptTokensEstimated && <span className="est-tag" title="Estimated locally — the request failed before the provider reported usage. Never charged.">estimated</span>}
+                  {formatCounter(body.promptTokens)} in · {formatCounter(body.completionTokens)} out
+                </strong>
+              </div>
+              {body.modelRequested && <div className="detail-info-row">
+                <span className="detail-info-key">Model sent</span>
+                <code className="detail-info-val">{body.modelRequested}</code>
+              </div>}
+              {body.requestId && <div className="detail-info-row">
+                <span className="detail-info-key">Request ID</span>
+                <code className="detail-info-val detail-info-id" title={body.requestId}>{body.requestId}</code>
+              </div>}
             </div>
+            {body.upstreamStatus !== null && body.upstreamStatus >= 400 && (
+              <div className="detail-upstream-error">
+                <h4 className="detail-summary-heading">
+                  Upstream error
+                  {body.upstreamErrorCode && <code className="detail-upstream-code">{body.upstreamErrorCode}</code>}
+                </h4>
+                <pre className="detail-error-code">{body.upstreamErrorMessage ?? "The provider sent no readable message."}</pre>
+              </div>
+            )}
             <div className="detail-summary-card">
               <h4 className="detail-summary-heading">Request Summary</h4>
               {body.bodySummary ? (

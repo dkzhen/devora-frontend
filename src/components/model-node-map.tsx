@@ -17,7 +17,7 @@ import { ProviderMark } from "@/components/provider-mark";
  * most readers came for.
  */
 
-export type NodeModel = { id?: string | null; name: string; provider?: string | null };
+export type NodeModel = { id?: string | null; name: string; provider?: string | null; available?: boolean };
 
 /** The node is the segment before the first slash. Models with no prefix are grouped as "—". */
 function nodeOf(id?: string | null): string {
@@ -92,12 +92,13 @@ export function ModelNodeMap({ models, label = "Node layout" }: { models: NodeMo
                   and the model id stay in the tooltip. */}
               <ol className="node-timeline">
                 {(expandedNodes[g.node] ? g.models : g.models.slice(0, MAX_ROWS)).map(m => (
-                  <li className="node-step" key={m.id ?? m.name}>
+                  <li className={m.available === false ? "node-step node-step-off" : "node-step"} key={m.id ?? m.name}>
                     <span className="node-step-dot">
                       <ProviderMark provider={m.provider ?? ""} size={13}/>
                     </span>
-                    <span className="node-step-label" title={`${m.provider ?? "unknown"} — ${m.id ?? m.name}`}>
+                    <span className="node-step-label" title={`${m.provider ?? "unknown"} — ${m.id ?? m.name}${m.available === false ? " (unavailable)" : ""}`}>
                       {m.name}
+                      {m.available === false && <em className="node-step-off-flag">unavailable</em>}
                     </span>
                   </li>
                 ))}

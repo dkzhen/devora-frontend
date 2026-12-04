@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { ProviderMark } from "@/components/provider-mark";
+import { PlanMark } from "@/components/plan-mark";
 import { Modal } from "@/components/modal";
 import { Select } from "@/components/select";
 import { AlertTriangle, AudioLines, Brain, Check, Eye, FlaskConical, Layers, Loader2, Pencil, PenLine, Plus, RefreshCw, Server, Trash2, Wrench, X } from "lucide-react";
@@ -520,10 +521,12 @@ export default function AdminModelsPage() {
           {ALL_PLANS.map(plan => <button
             key={plan}
             type="button"
-            className={form.accessPlans.includes(plan) ? "plan-pill plan-pill-on" : "plan-pill"}
+            className={form.accessPlans.includes(plan) ? "plan-pill plan-pill-icon plan-pill-on" : "plan-pill plan-pill-icon"}
             aria-pressed={form.accessPlans.includes(plan)}
+            title={plan}
+            aria-label={plan}
             onClick={() => togglePlan(plan)}
-          >{plan}</button>)}
+          ><PlanMark plan={plan} size={15}/></button>)}
         </div>
       </div>
 
@@ -569,7 +572,7 @@ export default function AdminModelsPage() {
                 <td><strong>{m.displayName}</strong><small className="cell-sub"><code>{m.id}</code></small></td>
                 <td>{m.node ? <code>{m.node}</code> : "—"}</td>
                 <td><span className={m.status === "inactive" ? "md-status-tag md-status-tag-off" : "md-status-tag"}>{m.status === "inactive" ? "inactive" : "active"}</span></td>
-                <td><span className="plan-list">{(m.accessPlans ?? []).map(p => <span key={p} className="plan-tag">{p}</span>)}</span></td>
+                <td><span className="plan-list">{(m.accessPlans ?? []).map(p => <PlanMark key={p} plan={p} size={14}/>)}</span></td>
                 <td><span className="cap-list">
                   {m.supportsVision && <span className="cap-badge" title="Vision"><Eye size={14}/></span>}
                   {m.supportsReasoning && <span className="cap-badge" title="Reasoning"><Brain size={14}/></span>}
