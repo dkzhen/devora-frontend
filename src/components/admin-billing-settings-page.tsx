@@ -360,7 +360,10 @@ export function AdminBillingSettingsPage() {
       <div className="section-title-row">
         <div><span className="section-index">00</span><div><h2>Credit transactions</h2><p>All top-up and plan purchase orders, newest first.</p></div></div>
       </div>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 5 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 5 }}>
+        <button className="button button-outline compact-button" type="button" onClick={() => void doSweepOrders()} disabled={sweepingOrders}>
+          {sweepingOrders ? <><Loader2 size={15} className="row-spinner"/> Closing…</> : <><ReceiptText size={15}/> Close stale orders</>}
+        </button>
         <button className="button button-outline compact-button" type="button" onClick={() => setTxRefreshKey(k => k + 1)} disabled={txStatus === "loading"}>
           <RefreshCw size={15}/> Refresh
         </button>
@@ -487,9 +490,6 @@ export function AdminBillingSettingsPage() {
         <div style={{ display: "flex", gap: 8 }}>
           <button className="button button-outline compact-button" type="button" onClick={() => void doSweep()} disabled={sweeping}>
             {sweeping ? <><Loader2 size={15} className="row-spinner"/> Sweeping…</> : <><AlertTriangle size={15}/> Sweep expired</>}
-          </button>
-          <button className="button button-outline compact-button" type="button" onClick={() => void doSweepOrders()} disabled={sweepingOrders}>
-            {sweepingOrders ? <><Loader2 size={15} className="row-spinner"/> Closing…</> : <><ReceiptText size={15}/> Close stale orders</>}
           </button>
           <button className="button button-outline compact-button" type="button" onClick={() => { setExtendError(""); setExtendModal(true); }}>
             <Clock size={15}/> Extend active
