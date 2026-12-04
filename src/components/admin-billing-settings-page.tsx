@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Coins, Loader2, RefreshCw, Search, Settings, X, Eye, Check, Copy } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Clock, Coins, Loader2, RefreshCw, Search, Settings, X, Eye, Check, Copy, ReceiptText } from "lucide-react";
 import { formatUsd, formatIdr } from "@/lib/credits";
 import { formatCounter } from "@/lib/format-counter";
 import { Modal } from "@/components/modal";
@@ -123,6 +123,7 @@ export function AdminBillingSettingsPage() {
   const [subPage, setSubPage] = useState(1);
   const [subFilter, setSubFilter] = useState<"all" | "active" | "expired" | "cancelled">("all");
   const [sweeping, setSweeping] = useState(false);
+  const [sweepingOrders, setSweepingOrders] = useState(false);
 
   // Order override modal (section 00): force-complete or cancel a pending order.
   const [overrideTarget, setOverrideTarget] = useState<TransactionRow | null>(null);
@@ -253,6 +254,33 @@ export function AdminBillingSettingsPage() {
     } catch {
       setNotice({ kind: "error", text: "Could not reach the server." });
     } finally { setSweeping(false); }
+  };
+
+  // Close abandoned payment orders: lapsed checkouts AND orphans — a `payment_orders` row whose
+  // `topups` child failed to insert, which no other sweep can see because every sweep is driven
+  // by `topups`. Same body the 5-minute timer runs, so this button and the timer cannot disagree.
+  const doSweepOrders = async () => {
+    setSweepingOrders(true);
+    try {
+      const res = await fetch("/backend/api/v1/admin/sweep-payment-orders", {
+        method: "POST", headers: await authHeaders(),
+      });
+      if (!res.ok) {
+        setNotice({ kind: "error", text: "Could not sweep payment orders." });
+        return;
+      }
+      const data = await res.json() as { closedTopups?: number; closedOrphans?: number };
+      const closed = (data.closedTopups ?? 0) + (data.closedOrphans ?? 0);
+      setNotice({
+        kind: "ok",
+        text: closed === 0
+          ? "No abandoned payment orders to close."
+          : `Closed ${data.closedTopups ?? 0} lapsed checkout(s) and ${data.closedOrphans ?? 0} orphan order(s).`,
+      });
+      setSubRefreshKey(k => k + 1);
+    } catch {
+      setNotice({ kind: "error", text: "Could not reach the server." });
+    } finally { setSweepingOrders(false); }
   };
 
   // Extend active subscriptions
@@ -459,6 +487,9 @@ export function AdminBillingSettingsPage() {
         <div style={{ display: "flex", gap: 8 }}>
           <button className="button button-outline compact-button" type="button" onClick={() => void doSweep()} disabled={sweeping}>
             {sweeping ? <><Loader2 size={15} className="row-spinner"/> Sweeping…</> : <><AlertTriangle size={15}/> Sweep expired</>}
+          </button>
+          <button className="button button-outline compact-button" type="button" onClick={() => void doSweepOrders()} disabled={sweepingOrders}>
+            {sweepingOrders ? <><Loader2 size={15} className="row-spinner"/> Closing…</> : <><ReceiptText size={15}/> Close stale orders</>}
           </button>
           <button className="button button-outline compact-button" type="button" onClick={() => { setExtendError(""); setExtendModal(true); }}>
             <Clock size={15}/> Extend active
