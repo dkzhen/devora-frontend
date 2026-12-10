@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { AlertTriangle, Check, Infinity as InfinityIcon, Layers, Loader2, Package, Plus, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Infinity as InfinityIcon, Layers, Loader2, Package, Plus, RefreshCw, Save, Search, Trash2, Users, X } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { Select } from "@/components/select";
 import { formatTokens } from "@/lib/tokens";
+import { PlanMark } from "@/components/plan-mark";
 
 /**
  * A package: a purchasable allowance bundle. `hard_cap` is a token ceiling that ends the
@@ -162,6 +163,7 @@ export function AdminPackagesPage() {
   const [confirmDelete, setConfirmDelete] = useState<AdminPackage | null>(null);
   const [form, setForm] = useState<ModelForm>(EMPTY);
   const [editing, setEditing] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
   /** Model ids the draft package covers. Required — a package with no models covers nothing. */
   const [modelIds, setModelIds] = useState<string[]>([]);
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -262,9 +264,15 @@ export function AdminPackagesPage() {
 
   const filteredModels = useMemo(() => {
     const q = modelFilter.trim().toLowerCase();
-    if (!q) return models;
-    return models.filter(m => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q));
-  }, [models, modelFilter]);
+    // Only show models that have SUBSCRIPTION in their access plans, PLUS any
+    // already-selected models (even if they lost the SUBSCRIPTION plan since being
+    // added to a package — the operator can still see and deselect them).
+    const visible = models.filter(m =>
+      m.accessPlans.includes("SUBSCRIPTION") || modelIds.includes(m.id),
+    );
+    if (!q) return visible;
+    return visible.filter(m => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q));
+  }, [models, modelFilter, modelIds]);
 
   const submit = async () => {
     setNotice(null);
@@ -583,12 +591,21 @@ export function AdminPackagesPage() {
         <div className="pkg-models-list">
           {models.length === 0 && <div className="table-empty"><Layers size={18}/><strong>No models in the catalogue</strong><p>Add models first.</p></div>}
           {models.length > 0 && filteredModels.length === 0 && <div className="table-empty"><Search size={18}/><strong>No model matches “{modelFilter}”</strong></div>}
-          {filteredModels.map(m => <label key={m.id} className={modelIds.includes(m.id) ? "pkg-model-row pkg-model-row-on" : "pkg-model-row"}>
-            <input type="checkbox" checked={modelIds.includes(m.id)} onChange={() => toggleModel(m.id)}/>
-            <span className="pkg-model-check">{modelIds.includes(m.id) ? <Check size={12}/> : null}</span>
-            <span className="pkg-model-copy"><strong>{m.name}</strong><small><code>{m.id}</code> · {m.provider}</small></span>
-            {m.accessPlans.length > 0 && <span className="pkg-model-plans">{m.accessPlans.map(p => <span key={p} className="plan-tag">{p}</span>)}</span>}
-          </label>)}
+          {filteredModels.map(m => {
+            const isSelected = modelIds.includes(m.id);
+            const hasSub = m.accessPlans.includes("SUBSCRIPTION");
+            // A selected model that no longer has SUBSCRIPTION gets a distinct
+            // background so the operator knows it's a legacy pick.
+            const rowClass = isSelected
+              ? `pkg-model-row pkg-model-row-on${!hasSub ? " pkg-model-row-stale" : ""}`
+              : "pkg-model-row";
+            return <label key={m.id} className={rowClass}>
+              <input type="checkbox" checked={isSelected} onChange={() => toggleModel(m.id)}/>
+              <span className="pkg-model-check">{isSelected ? <Check size={12}/> : null}</span>
+              <span className="pkg-model-copy"><strong>{m.name}</strong><small><code>{m.id}</code> · {m.provider}</small></span>
+              {m.accessPlans.length > 0 && <span className="pkg-model-plans">{m.accessPlans.map(p => <span key={p} className="plan-tag">{p}</span>)}</span>}
+            </label>;
+          })}
         </div>
       </div>
 
@@ -625,9 +642,9 @@ export function AdminPackagesPage() {
         </div>}
         {status === "ready" && packages.length > 0 && <table className="model-table table-events">
           <thead><tr>
-            <th>PACKAGE</th><th>CATEGORY</th><th>TIER</th><th>ALLOWANCE</th><th style={{minWidth:"90px"}}>RPM</th><th style={{minWidth:"90px"}}>CONCURRENT</th><th>MODELS</th><th>DURATION</th><th>LIVE</th><th>EXPIRED</th><th style={{whiteSpace:"nowrap"}}>ARCHIVE</th><th></th>
+            <th>PACKAGE</th><th>CATEGORY</th><th>TIER</th><th>ALLOWANCE</th><th style={{minWidth:"90px"}}>RPM</th><th style={{minWidth:"90px"}}>CONCURRENT</th><th>MODELS</th><th>DURATION</th><th>LIVE</th><th>EXPIRED</th><th></th>
           </tr></thead>
-          <tbody>{packages.map(p => <tr key={p.id}>
+          <tbody>{packages.filter(p => !p.isArchived).map(p => <tr key={p.id}>
             <td>
               <strong>{p.name}</strong>
               <small className="cell-sub"><code>{p.id}</code></small>
@@ -661,7 +678,6 @@ export function AdminPackagesPage() {
             <td className="cell-num">{p.durationDays === null ? "lifetime" : `${p.durationDays}d`}</td>
             <td className="cell-num">{p.activeSubscriptions}</td>
             <td className="cell-num cell-muted">{p.expiredSubscriptions}</td>
-            <td className="cell-num">{p.isArchived ? <span style={{ color: "#6f695d", fontWeight: 700 }}>true</span> : <span className="cell-muted">—</span>}</td>
             <td>
               <span className="row-actions">
                 <button className="row-action" type="button" title="Edit" aria-label={`Edit ${p.name}`} onClick={() => startEdit(p)} disabled={busyId === p.id}><Save size={14}/></button>
@@ -673,6 +689,69 @@ export function AdminPackagesPage() {
           </tr>)}</tbody>
         </table>}
       </div>
+
+      {/* ---- Archived packages (collapsed by default) ---- */}
+      {status === "ready" && packages.some(p => p.isArchived) && (
+        <div style={{ marginTop: 16 }}>
+          <button type="button" onClick={() => setArchivedOpen(v => !v)}
+            style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", cursor: "pointer", color: "var(--muted)", fontSize: "var(--fs-small)", fontWeight: 600, padding: "8px 0" }}>
+            {archivedOpen ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}
+            Archived ({packages.filter(p => p.isArchived).length})
+          </button>
+          {archivedOpen && (
+            <div className="model-table-wrap" style={{ opacity: 0.7 }}>
+              <table className="model-table table-events">
+                <thead><tr>
+                  <th>PACKAGE</th><th>CATEGORY</th><th>TIER</th><th>ALLOWANCE</th><th style={{minWidth:"90px"}}>RPM</th><th style={{minWidth:"90px"}}>CONCURRENT</th><th>MODELS</th><th>DURATION</th><th>LIVE</th><th>EXPIRED</th><th></th>
+                </tr></thead>
+                <tbody>{packages.filter(p => p.isArchived).map(p => <tr key={p.id}>
+                  <td>
+                    <strong>{p.name}</strong>
+                    <small className="cell-sub"><code>{p.id}</code></small>
+                  </td>
+                  <td><span className="kind-tag">{CATEGORIES.find(c => c.value === p.category)?.label ?? p.category}</span></td>
+                  <td><span className="plan-tag">{p.tier}</span></td>
+                  <td className="cell-num">
+                    {p.category === "hard_cap"
+                      ? <>cap {formatTokens(Number(p.tokenCap ?? 0))}</>
+                      : <>fair {formatTokens(Number(p.fairUseCap ?? 0))}</>}
+                  </td>
+                  <td className="cell-num">
+                    <span style={{display:"inline-flex",alignItems:"center",gap:"2px",whiteSpace:"nowrap"}}>
+                      {p.baseRpm === null && p.throttledRpm === null ? <InfinityIcon size={16}/>
+                        : p.baseRpm === null && p.throttledRpm !== null ? <><InfinityIcon size={16}/> → {p.throttledRpm}</>
+                        : p.baseRpm !== null && p.throttledRpm !== null ? <>{p.baseRpm} → {p.throttledRpm}</>
+                        : p.baseRpm ?? <InfinityIcon size={16}/>}
+                    </span></td>
+                    <td className="cell-num">
+                      <span style={{display:"inline-flex",alignItems:"center",gap:"2px",whiteSpace:"nowrap"}}>
+                        {p.baseConcurrency === null && p.throttledConcurrency === null ? <InfinityIcon size={16}/>
+                          : p.baseConcurrency === null && p.throttledConcurrency !== null ? <><InfinityIcon size={16}/> → {p.throttledConcurrency}</>
+                          : p.baseConcurrency !== null && p.throttledConcurrency !== null ? <>{p.baseConcurrency} → {p.throttledConcurrency}</>
+                          : p.baseConcurrency ?? <InfinityIcon size={16}/>}
+                      </span>
+                    </td>
+                  <td className="cell-num">
+                    <span title={p.modelIds.join(", ")}>{p.modelIds.length}</span>
+                    <small className="cell-sub">{p.modelIds.length === 1 ? "model" : "models"}</small>
+                  </td>
+                  <td className="cell-num">{p.durationDays === null ? "lifetime" : `${p.durationDays}d`}</td>
+                  <td className="cell-num">{p.activeSubscriptions}</td>
+                  <td className="cell-num cell-muted">{p.expiredSubscriptions}</td>
+                  <td>
+                    <span className="row-actions">
+                      <button className="row-action" type="button" title="Edit" aria-label={`Edit ${p.name}`} onClick={() => startEdit(p)} disabled={busyId === p.id}><Save size={14}/></button>
+                      <button className="row-action row-action-danger" type="button" title="Delete" aria-label={`Delete ${p.name}`} onClick={() => setConfirmDelete(p)} disabled={busyId === p.id}>
+                        {busyId === p.id ? <Loader2 size={14} className="row-spinner"/> : <Trash2 size={14}/>}
+                      </button>
+                    </span>
+                  </td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
       <div className="table-note"><AlertTriangle size={14}/> Deleting a package a voucher references is refused — retarget the voucher first.</div>
     </section>
 
