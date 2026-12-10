@@ -1232,7 +1232,7 @@
    `fr` floors at its content's min-content width and the model cards were forcing their column to
    732px while the feed was squeezed to 258. The route string in a feed row needs ~400px, so the
    ratio is set explicitly here and the cards are allowed to wrap inside their share. */
-.st-lower{display:grid;grid-template-columns:minmax(0,1fr);gap:30px}
+.st-lower{display:flex;flex-direction:column;gap:0}
 /* Grid items default to `min-width:auto`, which is min-content — a long model id inside then
    inflates the whole track past its container. Measured at 390px: the track came out 359.5px
    inside a 344px column, so every child overhung the page by 16px. */
@@ -1243,13 +1243,8 @@
    track to size them. */
 .st-lower>*,.st-model-list>*,.st-feed>*,.st-grid>*,.st-hero>*,.st-model-head>*{min-width:0}
 @media(min-width:1000px){
-  .st-lower{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:start}
-  /* The gap is the column gutter, so the stacked margin would double it. */
-  .st-lower .st-group + .st-group{margin-top:0}
-  /* Inside a column the cards wrap at a narrower floor than they do full-width: two of them still
-     fit in ~560px, which they would not at the 290px floor used when the list spans the page. */
-  /* 215px, not 236: at a 470px column the pair needs 2*236+13 = 485 and landed 15px short, so
-     the cards fell to one per row exactly through the 1000–1100px range. */
+  /* With the sections stacked, they keep their normal vertical rhythm at every width. */
+  /* Inside the model cards still wrap to fit the narrower cards. */
   .st-lower .st-model-list{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
 }
 .st-group-head{display:flex;align-items:flex-start;gap:12px;margin-bottom:16px}
@@ -1263,37 +1258,67 @@
 
 /* Two headline figures side by side, stacking on a narrow screen. 1fr each so
  they read as peers — one is not more important than the other. */
-.st-hero{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.st-headline{position:relative;display:flex;flex-direction:column;gap:6px;
- border:2px solid var(--ink);background:var(--paper);padding:26px 24px;
- box-shadow:6px 6px 0 var(--ink)}
-/* The corner mark, taken from the design: a square inset at the top-left whose top and left
- edges are drawn in the accent, laid over the card's own border so the two read as one L rather
- than as a mark sitting beside a border. One accent for every card — the figures are told apart
- by their labels, and a different colour per card would be decoration pretending to be meaning. */
+.st-hero{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+
+/* Soft-surface card. The heavy 2px ink border + 6px offset drop read as a drawn
+   box rather than as a surface — at this size (two large figures above the fold)
+   that weight dominated the numbers it was framing. What replaces it keeps the
+   house palette (paper, ink, mint) but moves the elevation from a hard offset to
+   a layered soft shadow, adds a radius, and lets a faint mint wash in the corner
+   carry the accent the corner mark used to. */
+.st-headline{position:relative;display:flex;flex-direction:column;gap:7px;
+ padding:30px 28px 28px;border:1px solid #e6dfd0;border-radius:18px;
+ background:linear-gradient(155deg,#fffdf9 0%,#faf5ea 100%);
+ box-shadow:0 1px 2px rgba(23,20,13,.04),0 14px 34px -14px rgba(23,20,13,.18);
+ overflow:hidden;transition:box-shadow .18s,transform .18s}
+.st-headline:hover{transform:translateY(-2px);
+ box-shadow:0 1px 2px rgba(23,20,13,.05),0 20px 42px -16px rgba(23,20,13,.24)}
+/* A hairline of accent along the top edge, fading out — it marks the card as
+   measured data without drawing a frame around it. */
+.st-headline::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;
+ background:linear-gradient(90deg,var(--mint) 0%,rgba(18,179,164,.25) 45%,rgba(18,179,164,0) 100%)}
+/* A wide, very faint mint glow in the top-right corner. Enough to give the surface
+   depth; below the threshold where it reads as a decorative gradient. */
+.st-headline::after{content:"";position:absolute;top:-70px;right:-60px;width:230px;height:230px;
+ border-radius:50%;background:radial-gradient(circle,rgba(18,179,164,.13),rgba(18,179,164,0) 68%);
+ pointer-events:none}
+/* The corner mark belonged to the bordered card; a soft surface has no corner to
+   inset it into, so it is dropped here and kept only on the ranked model cards. */
+.st-headline .st-mark,.st-cell .st-mark{display:none}
 .st-headline,.st-cell,.st-model-card{position:relative}
-.st-mark{position:absolute;top:-2px;left:-2px;width:36px;height:36px;pointer-events:none;
-  border-top:5px solid var(--mint);border-left:5px solid var(--mint)}
-.st-label{font-size:var(--fs-note);font-weight:700;letter-spacing:.9px;text-transform:uppercase;color:#726c60}
-.st-headline strong{font-family:var(--display);font-size:clamp(38px,5.2vw,58px);line-height:1;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums}
-.st-headline small{font-size:var(--fs-note);color:#8b857a;line-height:1.5}
+.st-label{font-size:11px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:#8a8478}
+.st-headline strong{font-family:var(--display);font-size:clamp(40px,5vw,56px);line-height:.95;
+ font-weight:800;letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums;
+ margin:2px 0 0}
+.st-headline small{font-size:var(--fs-note);color:#8b857a;line-height:1.5;letter-spacing:.01em}
 
 /* Four supporting cells. auto-fit so they reflow 4 → 2 → 1 rather than
  squeezing four figures into a phone's width. */
 .st-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:13px;margin-top:16px}
-/* The elevation every other card in this app already has. These four were the only flat boxes
-   left on the page — 2px ink and a paper fill with no offset shadow, which is the wireframe
-   version of the house card rather than the house card. Same 3px drop as the group marks and the
-   feed cards, so all three ranks agree on what a card is. */
-.st-cell{border:2px solid var(--ink);background:var(--paper);padding:17px 16px;
- box-shadow:3px 3px 0 var(--ink); display:flex;flex-direction:column;gap:7px}
-.st-cell-top{display:flex;align-items:center;gap:7px;color:#726c60}
-.st-cell-top svg{color:var(--ink);flex:none}
-.st-cell-top span{font-size:var(--fs-note);font-weight:700;letter-spacing:.85px;text-transform:uppercase}
+/* Same soft surface as the headline pair, one step quieter: a 1px hairline, no
+   drop shadow at rest, and the icon sitting in its own tinted chip so the label
+   and the figure are the only things competing for attention. */
+.st-cell{border:1px solid #eae3d5;border-radius:14px;background:var(--paper);
+ padding:18px 17px;display:flex;flex-direction:column;gap:9px;
+ box-shadow:0 1px 1px rgba(23,20,13,.03);transition:border-color .16s,box-shadow .16s,transform .16s}
+.st-cell:hover{border-color:#d9d0be;transform:translateY(-1px);
+ box-shadow:0 4px 14px -6px rgba(23,20,13,.12)}
+.st-cell-top{display:flex;align-items:center;gap:9px;color:#726c60}
+.st-cell-top svg{color:var(--mint);flex:none;box-sizing:content-box;padding:6px;
+ background:rgba(18,179,164,.10);border-radius:9px}
+.st-cell-top span{font-size:var(--fs-note);font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#7d776a}
 /* Tabular figures. Every number here is compared against the one beside it, and proportional
    digits make a row of counts look ragged — a 1 is narrower than an 8. */
-.st-cell strong{font-family:var(--display);font-size:var(--fs-h4);line-height:1;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums}
+.st-cell strong{font-family:var(--display);font-size:var(--fs-h3);line-height:1;font-weight:800;
+ letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}
 .st-cell small{font-size:var(--fs-micro);color:#8b857a;line-height:1.5}
+
+/* Below the fold of a phone the pair cannot stay side by side without shrinking
+   the numbers to the same size as the cells under them. */
+@media(max-width:680px){
+  .st-hero{grid-template-columns:1fr;gap:13px}
+  .st-headline{padding:24px 22px 22px}
+}
 
 /* The window the figures cover, under the facts row. A lifetime total without a period is
    ambiguous — "180 requests" since when? */
@@ -1302,6 +1327,61 @@
 /* The page's closing line. Same rank as the window note above it, and capped to a measure so it
    reads as a note rather than as a paragraph running the width of the page. */
 .st-note{margin:26px 0 0;font-size:var(--fs-note);color:#8b857a;line-height:1.6;max-width:62ch}
+
+/* ── Model health — card grid ─────────────────────────────────────────── */
+.st-health-summary{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto;flex-shrink:0}
+.st-health-sum{font:700 var(--fs-micro) var(--display);letter-spacing:.4px;text-transform:uppercase;
+  padding:3px 8px;border:1px solid;white-space:nowrap}
+.st-health-sum-healthy{border-color:var(--mint);background:#e3f6f3;color:#0d6f66}
+.st-health-sum-slow{border-color:var(--mustard);background:#fef6e7;color:#8a7112}
+.st-health-sum-down{border-color:var(--coral);background:#ffeceb;color:#7a2320}
+.st-health-sum-no_data{border-color:#cfc8bb;background:var(--cream);color:#8b857a}
+@media(max-width:760px){.st-health-summary{margin-left:0;width:100%}}
+@media(max-width:760px){
+  .st-group-head{flex-direction:column;gap:8px}
+  .st-group-head .st-group-title{width:100%}
+}
+
+.st-health-empty{margin:0;padding:16px 0;color:#8b857a;font-size:var(--fs-note)}
+.st-health-toolbar{margin-bottom:12px}
+.st-health-search{display:flex;align-items:center;gap:7px;border:1px solid #d8d1c5;background:#fff;padding:0 10px;height:34px;max-width:280px}
+.st-health-search input{border:none;outline:none;background:transparent;font-size:var(--fs-small);width:100%;color:var(--ink)}
+.st-health-search svg{color:#9a9488;flex:none}
+
+.st-health-grid{list-style:none;margin:0;padding:0;display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:11px}
+.st-hc{border:2px solid var(--ink);background:var(--paper);padding:14px 15px;
+  box-shadow:3px 3px 0 var(--ink);transition:transform .12s,box-shadow .12s;
+  display:flex;flex-direction:column;position:relative;overflow:hidden}
+.st-hc:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink)}
+/* Status accent: left border + subtle tint */
+.st-hc::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px}
+.st-hc-healthy::before{background:var(--mint)}
+.st-hc-healthy{background:#f4fdfa}
+.st-hc-slow::before{background:var(--mustard)}
+.st-hc-slow{background:#fffbf0}
+.st-hc-down::before{background:var(--coral)}
+.st-hc-down{background:#fff5f5}
+.st-hc-no_data::before{background:#d8d1c5}
+.st-hc-no_data{background:#faf8f4}
+.st-hc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.st-hc-provider{display:inline-flex;align-items:center;justify-content:center}
+.st-hc-status-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.st-hc-healthy .st-hc-status-dot{background:var(--mint)}
+.st-hc-slow .st-hc-status-dot{background:var(--mustard)}
+.st-hc-down .st-hc-status-dot{background:var(--coral)}
+.st-hc-no_data .st-hc-status-dot{background:#d8d1c5}
+.st-hc-name{font:700 var(--fs-small)/1.2 var(--display);color:var(--ink);
+  margin:0 0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-hc-figure{display:flex;align-items:baseline;gap:6px;margin-bottom:10px}
+.st-hc-figure b{font:800 var(--fs-h5)/1 var(--display);letter-spacing:-.5px;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.st-hc-figure small{font:700 var(--fs-micro) var(--display);letter-spacing:.5px;
+  text-transform:uppercase;color:#9a9488}
+.st-hc-foot{display:flex;justify-content:space-between;gap:6px;margin-top:auto;
+  padding-top:8px;border-top:1px solid #eae4d8}
+.st-hc-foot span{font:700 var(--fs-micro) var(--display);letter-spacing:.3px;
+  text-transform:uppercase;color:#726c60;font-variant-numeric:tabular-nums}
 
 /* ── Traffic by model, as cards ───────────────────────────────────────────
  Cards, not a table. Each card carries its own labels, so a figure does not

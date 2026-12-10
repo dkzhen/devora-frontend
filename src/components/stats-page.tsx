@@ -2,9 +2,9 @@
 
 import { LandingNav } from "@/components/landing-nav";
 import { formatCounter } from "@/lib/format-counter";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Activity, Boxes, Layers, Loader2, RefreshCw, Server, X, Zap } from "lucide-react";
+import { Activity, Boxes, Layers, Loader2, RefreshCw, Search, Server, X, Zap } from "lucide-react";
 import { Brand, PrimaryLink } from "@/components/brand";
 import { PublicFooter } from "@/components/public-footer";
 import { ProviderMark } from "@/components/provider-mark";
@@ -42,6 +42,16 @@ type Stats = {
     endpoint: string;
     status: number;
     model: { id: string; name: string | null; provider: string | null } | null;
+  }[];
+  modelHealth: {
+    id: string;
+    name: string | null;
+    provider: string | null;
+    requests: number;
+    errors: number;
+    errorRate: number;
+    avgTtftMs: number | null;
+    status: "healthy" | "slow" | "down" | "no_data";
   }[];
   modelBreakdown: {
     id: string;
@@ -84,7 +94,13 @@ function whenFull(iso: string) {
   return new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "medium" });
 }
 
-/** Wall clock, ticking. Always seconds precision so the page is visibly alive even when the
+function formatLatency(ms: number | null): string {
+  if (ms === null) return "No latency data";
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** Wall clock, ticking. Always seconds precision so the page is visibly alive even when traffic is quiet and
  *  newest request is hours old — a minutes-only clock would sit still on quiet traffic and
  *  the liveness would be invisible exactly when it is the only thing moving. */
 function clock(d: Date): { hms: string; day: string } {
@@ -169,6 +185,30 @@ export function StatsPage() {
 
   const clk = clock(new Date(now));
   const newest = data?.lastRequestAt ?? null;
+
+  // Model health: search + sort (healthy first, then slow, down, no_data; within
+  // each group, lower latency first so the fastest healthy model is on top).
+  const [healthQuery, setHealthQuery] = useState("");
+  const HEALTH_ORDER: Record<string, number> = { healthy: 0, slow: 1, down: 2, no_data: 3 };
+  const sortedHealth = useMemo(() => {
+    if (!data) return [];
+    const q = healthQuery.trim().toLowerCase();
+    const filtered = q
+      ? data.modelHealth.filter(m =>
+          (m.name ?? "").toLowerCase().includes(q) ||
+          m.id.toLowerCase().includes(q) ||
+          (m.provider ?? "").toLowerCase().includes(q))
+      : data.modelHealth;
+    return [...filtered].sort((a, b) => {
+      const so = (HEALTH_ORDER[a.status] ?? 9) - (HEALTH_ORDER[b.status] ?? 9);
+      if (so !== 0) return so;
+      // Within same status, lower latency first (null latency goes last)
+      const la = a.avgTtftMs ?? Infinity;
+      const lb = b.avgTtftMs ?? Infinity;
+      if (la !== lb) return la - lb;
+      return (a.name ?? a.id).localeCompare(b.name ?? b.id);
+    });
+  }, [data, healthQuery]);
 
   return <main className="landing events-landing">
     {/* The same nav as every other public page, so arriving here does not feel like a
@@ -255,6 +295,7 @@ export function StatsPage() {
         {/* Recent requests and Traffic by model read as a pair: one is what is happening now, the
             other is what has happened over the lifetime. Side by side they answer the same
             question at two grains; stacked, the second read as an afterthought below the fold. */}
+        {/* Each section stacks in reading order: recent requests, model health, then lifetime top models. */}
         <div className="st-lower">
         {data.recentRequests.length > 0 && <div className="st-group">
           <div className="st-group-head">
@@ -299,6 +340,52 @@ export function StatsPage() {
             </ul>
           </div>
         </div>}
+
+        {/* ── Model health ─────────────────────────────────────────────────── */}
+        <div className="st-group">
+          <div className="st-group-head">
+            <div className="st-group-title">
+              <h2 className="st-h2-italic">Model health</h2>
+              <p>Last 24 hours. Healthy under 25 s to first token; slow at or above it; down only after repeated failures.</p>
+            </div>
+            {(() => {
+              const c = { healthy: 0, slow: 0, down: 0, no_data: 0 };
+              for (const m of data.modelHealth) c[m.status]++;
+              return <div className="st-health-summary">
+                <span className="st-health-sum st-health-sum-healthy">{c.healthy} healthy</span>
+                <span className="st-health-sum st-health-sum-slow">{c.slow} slow</span>
+                <span className="st-health-sum st-health-sum-down">{c.down} down</span>
+                <span className="st-health-sum st-health-sum-no_data">{c.no_data} idle</span>
+              </div>;
+            })()}
+          </div>
+          <div className="st-health-toolbar">
+            <label className="st-health-search"><Search size={15}/><input value={healthQuery} onChange={e => setHealthQuery(e.target.value)} placeholder="Search models…" aria-label="Search models"/></label>
+          </div>
+          {sortedHealth.length === 0 ? <p className="st-health-empty">No models match.</p> : <ul className="st-health-grid">
+            {sortedHealth.map(m => (
+              <li key={m.id} className={`st-hc st-hc-${m.status}`}>
+                <div className="st-hc-top">
+                  <span className="st-hc-provider">
+                    {m.provider
+                      ? <ProviderMark provider={m.provider} size={20}/>
+                      : <Layers size={14}/>}
+                  </span>
+                  <span className="st-hc-status-dot"/>
+                </div>
+                <strong className="st-hc-name">{m.name ?? m.id.replace(/^devora-\d+\//, "")}</strong>
+                <div className="st-hc-figure">
+                  <b>{formatLatency(m.avgTtftMs)}</b>
+                  <small>TTFT</small>
+                </div>
+                <div className="st-hc-foot">
+                  <span>{full(m.requests)} reqs</span>
+                  <span>{m.errors > 0 ? `${m.errors} err` : "0 err"}</span>
+                </div>
+              </li>
+            ))}
+          </ul>}
+        </div>
 
         {/* ── Traffic by model ─────────────────────────────────────────────────── */}
         {data.modelBreakdown.length > 0 && <div className="st-group">
