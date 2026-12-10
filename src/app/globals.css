@@ -543,6 +543,9 @@
 .modal-warning svg{flex-shrink:0;margin-top:1px;color:#a9761b}
 .modal-danger-note{display:flex;align-items:flex-start;gap:8px;padding:10px 11px;border:2px solid var(--coral);background:#ffeceb;font-size:var(--fs-note);line-height:1.55;color:#7a2320}
 .modal-danger-note svg{flex-shrink:0;margin-top:1px}
+.modal-new-key{display:block;margin-top:10px;padding:10px 12px;border:1px solid var(--line,#d6d0c4);
+  background:#f7f5f1;font:600 13px/1.5 monospace;color:var(--ink,#1a1a1a);border-radius:6px;
+  word-break:break-all;user-select:all}
 .modal-info-note{display:flex;align-items:flex-start;gap:8px;padding:10px 11px;border:2px solid var(--ink);background:#f4f1e9;font-size:var(--fs-note);line-height:1.55;color:var(--ink);margin-top:10px}
 .modal-info-note svg{flex-shrink:0;margin-top:1px}
 /* Quick amounts for the common case, so the field is not the only way in. */
@@ -934,6 +937,9 @@
 .modal-warning svg{flex-shrink:0;margin-top:1px;color:#a9761b}
 .modal-danger-note{display:flex;align-items:flex-start;gap:8px;padding:10px 11px;border:2px solid var(--coral);background:#ffeceb;font-size:var(--fs-note);line-height:1.55;color:#7a2320}
 .modal-danger-note svg{flex-shrink:0;margin-top:1px}
+.modal-new-key{display:block;margin-top:10px;padding:10px 12px;border:1px solid var(--line,#d6d0c4);
+  background:#f7f5f1;font:600 13px/1.5 monospace;color:var(--ink,#1a1a1a);border-radius:6px;
+  word-break:break-all;user-select:all}
 .modal-info-note{display:flex;align-items:flex-start;gap:8px;padding:10px 11px;border:2px solid var(--ink);background:#f4f1e9;font-size:var(--fs-note);line-height:1.55;color:var(--ink);margin-top:10px}
 .modal-info-note svg{flex-shrink:0;margin-top:1px}
 /* Quick amounts for the common case, so the field is not the only way in. */
@@ -1335,6 +1341,7 @@
 .st-health-sum-healthy{border-color:var(--mint);background:#e3f6f3;color:#0d6f66}
 .st-health-sum-slow{border-color:var(--mustard);background:#fef6e7;color:#8a7112}
 .st-health-sum-down{border-color:var(--coral);background:#ffeceb;color:#7a2320}
+.st-health-sum-unknown{border-color:#cfc8bb;background:#fff;color:#8b857a}
 .st-health-sum-no_data{border-color:#cfc8bb;background:var(--cream);color:#8b857a}
 @media(max-width:760px){.st-health-summary{margin-left:0;width:100%}}
 @media(max-width:760px){
@@ -1364,6 +1371,11 @@
 .st-hc-down{background:#fff5f5}
 .st-hc-no_data::before{background:#d8d1c5}
 .st-hc-no_data{background:#faf8f4}
+/* Traffic was recorded but no latency sample survived (a failure before headers, or a
+   row written before latency was captured). Neutral, not green — "unknown" must not
+   read as "healthy". */
+.st-hc-unknown::before{background:#b9b2a3}
+.st-hc-unknown{background:#f7f5f1}
 .st-hc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .st-hc-provider{display:inline-flex;align-items:center;justify-content:center}
 .st-hc-status-dot{width:8px;height:8px;border-radius:50%;flex:none}
@@ -1382,6 +1394,8 @@
   padding-top:8px;border-top:1px solid #eae4d8}
 .st-hc-foot span{font:700 var(--fs-micro) var(--display);letter-spacing:.3px;
   text-transform:uppercase;color:#726c60;font-variant-numeric:tabular-nums}
+.st-hc-last{display:block;margin-top:6px;font:600 11px/1 var(--ui);color:#a39d90;
+  font-variant-numeric:tabular-nums}
 
 /* ── Traffic by model, as cards ───────────────────────────────────────────
  Cards, not a table. Each card carries its own labels, so a figure does not

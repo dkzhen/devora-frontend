@@ -50,8 +50,9 @@ type Stats = {
     requests: number;
     errors: number;
     errorRate: number;
-    avgTtftMs: number | null;
-    status: "healthy" | "slow" | "down" | "no_data";
+    avgLatencyMs: number | null;
+    lastRequestAt: string | null;
+    status: "healthy" | "slow" | "down" | "no_data" | "unknown";
   }[];
   modelBreakdown: {
     id: string;
@@ -95,7 +96,10 @@ function whenFull(iso: string) {
 }
 
 function formatLatency(ms: number | null): string {
-  if (ms === null) return "No latency data";
+  // A model with no traffic has no TTFT to report. The card already says "no data"
+  // in its status, so the figure itself stays a single dash — "No latency data"
+  // wrapped to three lines in a 168px card.
+  if (ms === null) return "—";
   if (ms < 1000) return `${ms} ms`;
   return `${(ms / 1000).toFixed(1)} s`;
 }
@@ -189,7 +193,7 @@ export function StatsPage() {
   // Model health: search + sort (healthy first, then slow, down, no_data; within
   // each group, lower latency first so the fastest healthy model is on top).
   const [healthQuery, setHealthQuery] = useState("");
-  const HEALTH_ORDER: Record<string, number> = { healthy: 0, slow: 1, down: 2, no_data: 3 };
+  const HEALTH_ORDER: Record<string, number> = { healthy: 0, slow: 1, down: 2, unknown: 3, no_data: 4 };
   const sortedHealth = useMemo(() => {
     if (!data) return [];
     const q = healthQuery.trim().toLowerCase();
@@ -203,8 +207,8 @@ export function StatsPage() {
       const so = (HEALTH_ORDER[a.status] ?? 9) - (HEALTH_ORDER[b.status] ?? 9);
       if (so !== 0) return so;
       // Within same status, lower latency first (null latency goes last)
-      const la = a.avgTtftMs ?? Infinity;
-      const lb = b.avgTtftMs ?? Infinity;
+      const la = a.avgLatencyMs ?? Infinity;
+      const lb = b.avgLatencyMs ?? Infinity;
       if (la !== lb) return la - lb;
       return (a.name ?? a.id).localeCompare(b.name ?? b.id);
     });
@@ -346,15 +350,16 @@ export function StatsPage() {
           <div className="st-group-head">
             <div className="st-group-title">
               <h2 className="st-h2-italic">Model health</h2>
-              <p>Last 24 hours. Healthy under 25 s to first token; slow at or above it; down only after repeated failures.</p>
+              <p>Last 24 hours. Healthy under 25 s; slow at or above it; down only after repeated failures.</p>
             </div>
             {(() => {
-              const c = { healthy: 0, slow: 0, down: 0, no_data: 0 };
-              for (const m of data.modelHealth) c[m.status]++;
+              const c: Record<string, number> = { healthy: 0, slow: 0, down: 0, no_data: 0, unknown: 0 };
+              for (const m of data.modelHealth ?? []) c[m.status]++;
               return <div className="st-health-summary">
                 <span className="st-health-sum st-health-sum-healthy">{c.healthy} healthy</span>
                 <span className="st-health-sum st-health-sum-slow">{c.slow} slow</span>
                 <span className="st-health-sum st-health-sum-down">{c.down} down</span>
+                <span className="st-health-sum st-health-sum-unknown">{c.unknown} unknown</span>
                 <span className="st-health-sum st-health-sum-no_data">{c.no_data} idle</span>
               </div>;
             })()}
@@ -375,13 +380,14 @@ export function StatsPage() {
                 </div>
                 <strong className="st-hc-name">{m.name ?? m.id.replace(/^devora-\d+\//, "")}</strong>
                 <div className="st-hc-figure">
-                  <b>{formatLatency(m.avgTtftMs)}</b>
-                  <small>TTFT</small>
+                  <b>{formatLatency(m.avgLatencyMs)}</b>
+                  <small>Latency</small>
                 </div>
                 <div className="st-hc-foot">
                   <span>{full(m.requests)} reqs</span>
                   <span>{m.errors > 0 ? `${m.errors} err` : "0 err"}</span>
                 </div>
+                {m.lastRequestAt && <time className="st-hc-last" title={whenFull(m.lastRequestAt)}>{ago(m.lastRequestAt)}</time>}
               </li>
             ))}
           </ul>}

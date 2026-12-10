@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import {
-  AlertTriangle, Ban, Check, Coins, Flag, Loader2, RefreshCw, Search, ShieldCheck, Trash2, Undo2, UserCog, Users, X, ChevronLeft, ChevronRight} from "lucide-react";
+  AlertTriangle, Ban, Check, Coins, Flag, KeyRound, Loader2, RefreshCw, Search, ShieldCheck, Trash2, Undo2, UserCog, Users, X, ChevronLeft, ChevronRight} from "lucide-react";
 import { Select } from "@/components/select";
 import { formatCredits } from "@/lib/credits";
 import { formatCounter } from "@/lib/format-counter";
@@ -275,6 +275,24 @@ export default function AdminUsersPage() {
     }
   };
 
+  /** Revoke and rotate a user's API key. The old key dies instantly; the new one is shown once. */
+  const revokeKey = async (row: AccountRow) => {
+    setNotice(null);
+    setBusyId(row.id);
+    try {
+      const res = await fetch(`/backend/api/v1/admin/users/${row.id}/revoke-key`, { method: "POST", headers: await authHeaders() });
+      const body = await res.json().catch(() => null) as { newKey?: string; error?: { message?: string } } | null;
+      if (!res.ok) { setNotice({ kind: "error", text: body?.error?.message ?? "Could not revoke the key." }); return; }
+      setRevokedKey(body?.newKey ?? null);
+      setNotice({ kind: "ok", text: `API key revoked for ${row.email}. A new key was issued.` });
+      await load(appliedSearch, planFilter, page);
+    } catch {
+      setNotice({ kind: "error", text: "Could not reach the gateway." });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
 /**
  * A whole, non-zero credit amount.
  *
@@ -310,10 +328,13 @@ function deltaPreview(raw: string, current: string): string {
     | { kind: "credits"; row: AccountRow }
     | { kind: "plan"; row: AccountRow; plan: Plan }
     | { kind: "delete"; row: AccountRow }
+    | { kind: "revokeKey"; row: AccountRow }
     | null
   >(null);
   /** Draft value for the credits field. Kept separate from the row so typing never mutates it. */
   const [creditDraft, setCreditDraft] = useState("");
+  /** The new key returned after a revoke, shown once in the dialog. */
+  const [revokedKey, setRevokedKey] = useState<string | null>(null);
 
   // ---- free token allocation ----
   type FreeTokenStats = {
@@ -631,6 +652,9 @@ function deltaPreview(raw: string, current: string): string {
                   <button className="row-action" type="button" title="Adjust credits" aria-label={`Adjust credits for ${u.email}`} onClick={() => { setCreditDraft(""); setDialog({ kind: "credits", row: u }); }} disabled={busyId === u.id}><UserCog size={14}/></button>
                   <button className={`row-action ${u.isBanned ? "" : "row-action-danger"}`} type="button" title={isSelf(u) ? "You cannot ban yourself" : u.isBanned ? "Unban account" : "Ban account"} aria-label={`${u.isBanned ? "Unban" : "Ban"} ${u.email}`} onClick={() => void toggleBan(u)} disabled={busyId === u.id || isSelf(u)}>
                     {busyId === u.id ? <Loader2 size={14} className="row-spinner"/> : u.isBanned ? <Undo2 size={14}/> : <Ban size={14}/>}
+                  </button>
+                  <button className="row-action" type="button" title={isSelf(u) ? "You cannot revoke your own key" : "Revoke API key"} aria-label={`Revoke API key for ${u.email}`} onClick={() => { setRevokedKey(null); setDialog({ kind: "revokeKey", row: u }); }} disabled={busyId === u.id || isSelf(u)}>
+                    <KeyRound size={14}/>
                   </button>
                   <button className="row-action row-action-danger" type="button" title={isSelf(u) ? "You cannot delete yourself" : "Delete account"} aria-label={`Delete ${u.email}`} onClick={() => setDialog({ kind: "delete", row: u })} disabled={busyId === u.id || isSelf(u)}>
                     <Trash2 size={14}/>
@@ -1015,6 +1039,41 @@ function deltaPreview(raw: string, current: string): string {
         <div className="modal-warning"><AlertTriangle size={15}/> {dialog.plan === "SUPERUSER"
           ? "SUPERUSER grants full administrative access to this console, including every other account."
           : "If this is the last SUPERUSER, the console loses its administrator."}</div>
+      </>}
+    </Modal>
+
+    <Modal
+      open={dialog?.kind === "revokeKey"}
+      tone="danger"
+      title="Revoke API key"
+      subtitle="The current key stops working immediately. A new key is issued and shown here once — the user must update their clients."
+      busy={busyId !== null}
+      onClose={() => setDialog(null)}
+      footer={<>
+        <button className="button button-outline compact-button" type="button" onClick={() => setDialog(null)} disabled={busyId !== null}>Cancel</button>
+        <button
+          className="button button-ink compact-button"
+          type="button"
+          disabled={busyId !== null}
+          onClick={() => { if (dialog?.kind === "revokeKey") void revokeKey(dialog.row); }}
+        >
+          {busyId !== null ? <><Loader2 size={13} className="row-spinner"/> Revoking…</> : "Revoke & rotate"}
+        </button>
+      </>}
+    >
+      {dialog?.kind === "revokeKey" && <>
+        <div className="modal-subject">
+          <strong>{dialog.row.email}</strong>
+          <small>{dialog.row.keyCount} key(s) on file</small>
+        </div>
+        {revokedKey ? <>
+          <div className="modal-warning"><Check size={15}/> Old key revoked. Share this new key with the user — it will not be shown again.</div>
+          <code className="modal-new-key">{revokedKey}</code>
+        </> : <>
+          <div className="modal-warning"><AlertTriangle size={15}/>
+            <span>The user&apos;s current API key will be invalidated instantly. Any scripts or clients using it will get <strong>401</strong> until they switch to the new key. Useful for stopping spam from a single account without a full ban.</span>
+          </div>
+        </>}
       </>}
     </Modal>
 
