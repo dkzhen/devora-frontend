@@ -244,11 +244,22 @@ export function ConsoleShell({ children }: { children: React.ReactNode }) {
     } catch { /* non-fatal */ }
   };
 
+  // In-app notifications — poll every 60s, paused when the tab is hidden.
+  // The previous 30s interval fired even in background tabs and could overlap
+  // a slow in-flight request, multiplying DB load for no UX benefit.
+  const notifLoadingRef = useRef(false);
   useEffect(() => {
     if (!CLERK_ENABLED) return;
-    void fetchNotifications();
-    const timer = setInterval(fetchNotifications, 30_000);
-    return () => clearInterval(timer);
+    const tick = async () => {
+      if (document.visibilityState !== "visible") return;
+      if (notifLoadingRef.current) return;
+      notifLoadingRef.current = true;
+      try { await fetchNotifications(); } finally { notifLoadingRef.current = false; }
+    };
+    void tick();
+    const timer = setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
   }, []);
 
   const markAllRead = async () => {
