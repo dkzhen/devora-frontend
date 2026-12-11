@@ -35,7 +35,7 @@ type AdminPackage = {
   modelIds: string[];
 };
 
-type ModelOption = { id: string; name: string; provider: string; accessPlans: string[] };
+type ModelOption = { id: string; name: string; provider: string; accessPlans: string[]; status: string };
 
 /** One live subscription, joined to the account that holds it. */
 type Subscriber = {
@@ -229,10 +229,10 @@ export function AdminPackagesPage() {
         if (!res.ok) return;
         const data = await res.json() as { models?: { id: string; displayName?: string; name?: string; provider: string; accessPlans?: string[]; status?: string }[] };
         setModels((Array.isArray(data.models) ? data.models : [])
-          .filter(m => m.status === "active")
           .map(m => ({
             id: m.id, name: m.displayName ?? m.name ?? m.id, provider: m.provider,
             accessPlans: Array.isArray(m.accessPlans) ? m.accessPlans : [],
+            status: m.status ?? "active",
           })));
       } catch { /* the picker stays empty; the form refuses to save without a model */ }
     })();
@@ -264,11 +264,13 @@ export function AdminPackagesPage() {
 
   const filteredModels = useMemo(() => {
     const q = modelFilter.trim().toLowerCase();
-    // Only show models that have SUBSCRIPTION in their access plans, PLUS any
-    // already-selected models (even if they lost the SUBSCRIPTION plan since being
-    // added to a package — the operator can still see and deselect them).
+    // Show models that (a) are active AND have SUBSCRIPTION in their access plans,
+    // OR (b) are already selected — even if inactive or no longer SUBSCRIPTION.
+    // Inactive models that aren't selected are hidden so they can't be added,
+    // but selected ones stay visible so they can be unchecked.
     const visible = models.filter(m =>
-      m.accessPlans.includes("SUBSCRIPTION") || modelIds.includes(m.id),
+      m.status === "active" && m.accessPlans.includes("SUBSCRIPTION")
+      || modelIds.includes(m.id),
     );
     if (!q) return visible;
     return visible.filter(m => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q));
@@ -584,7 +586,7 @@ export function AdminPackagesPage() {
         <div className="pkg-models-toolbar">
           <label className="pkg-models-search"><Search size={15}/><input value={modelFilter} onChange={e => setModelFilter(e.target.value)} placeholder="Filter models…" aria-label="Filter models"/></label>
           <div className="pkg-models-actions">
-            <button className="button button-outline compact-button" type="button" onClick={() => setModelIds(filteredModels.map(m => m.id))}>Select all</button>
+            <button className="button button-outline compact-button" type="button" onClick={() => setModelIds(filteredModels.filter(m => m.status === "active").map(m => m.id))}>Select all</button>
             <button className="button button-outline compact-button" type="button" onClick={() => setModelIds([])} disabled={modelIds.length === 0}>Clear</button>
           </div>
         </div>
@@ -594,15 +596,17 @@ export function AdminPackagesPage() {
           {filteredModels.map(m => {
             const isSelected = modelIds.includes(m.id);
             const hasSub = m.accessPlans.includes("SUBSCRIPTION");
-            // A selected model that no longer has SUBSCRIPTION gets a distinct
-            // background so the operator knows it's a legacy pick.
+            const isInactive = m.status !== "active";
+            // Selected but inactive: red background — the model is stuck in this
+            // package and can be unchecked, but can't be re-added once removed.
+            // Selected but no SUBSCRIPTION: amber (legacy pick, still active).
             const rowClass = isSelected
-              ? `pkg-model-row pkg-model-row-on${!hasSub ? " pkg-model-row-stale" : ""}`
+              ? `pkg-model-row pkg-model-row-on${isInactive ? " pkg-model-row-inactive" : !hasSub ? " pkg-model-row-stale" : ""}`
               : "pkg-model-row";
             return <label key={m.id} className={rowClass}>
               <input type="checkbox" checked={isSelected} onChange={() => toggleModel(m.id)}/>
               <span className="pkg-model-check">{isSelected ? <Check size={12}/> : null}</span>
-              <span className="pkg-model-copy"><strong>{m.name}</strong><small><code>{m.id}</code> · {m.provider}</small></span>
+              <span className="pkg-model-copy"><strong>{m.name}</strong><small><code>{m.id}</code> · {m.provider}{isInactive ? " · inactive" : ""}</small></span>
               {m.accessPlans.length > 0 && <span className="pkg-model-plans">{m.accessPlans.map(p => <span key={p} className="plan-tag">{p}</span>)}</span>}
             </label>;
           })}
